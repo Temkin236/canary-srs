@@ -15,7 +15,7 @@
 **Privacy-first contamination investigation for human-written datasets.**  
 *Transparent. Reproducible. Explainable. Human-controlled.*
 
-```
+``
 Evidence, Not Verdict.
 Canary finds structured evidence that human-written dataset answers may have been
 contaminated by chatbot output. It is an evidence collection and human-review platform,
