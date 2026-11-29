@@ -4,7 +4,7 @@
 ### Contamination Audit for Human-Written Datasets
 
 [![CI Status](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml/badge.svg)](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml)
-[![Tests: 98 Passed](https://img.shields.io/badge/Tests-98%20Passed-10B981.svg)](docs/TESTING.md)
+[![Tests: 126 Passed](https://img.shields.io/badge/Tests-126%20Passed-10B981.svg)](docs/TESTING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3B82F6.svg)](https://www.python.org/)
 [![FastAPI: 0.115+](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com/)
@@ -94,6 +94,7 @@ Generic AI detectors rely on subjective **stylometry**, uncalibrated **perplexit
 
 ## ✨ Key Features
 
+- **Benchmark Laboratory & Calibration (`/benchmarks`)**: Scientifically grounded evaluation platform featuring deterministic synthetic generation with negative controls, custom dataset validation, exact Wilson 95% confidence intervals, independent per-detector metrics, interactive ROC & Precision-Recall curves, and threshold comparison lab ([docs](docs/BENCHMARK_LABORATORY.md)).
 - **Invisible Canary Marker Preparation (`/prepare`)**: Automatically injects cryptographically pseudorandom tokens encoded as invisible zero-width Unicode sequences (`\u200b`, `\u200c`, `\u200d`) or subtle instruction footnotes into task prompt datasets.
 - **Enterprise Reviewer Dashboard (`/dashboard`)**: Centralized visibility across multiple dataset audits with finding category breakdowns, activity volume trends, and dataset size distributions.
 - **Evidence Adjudication Workspace (`/audits/:auditId`)**: Interactive human-review environment with multi-factor filters, inline offset viewers, reviewer notes, status progression (`under_review`, `needs_investigation`, `reviewed`, `dismissed`), and side-by-side diff comparisons.

@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from sqlalchemy import create_engine
 
-import app.models.audit  # noqa: F401
+import app.models  # noqa: F401
 from app.db.session import Base, get_database_url
 
 # Alembic Config object

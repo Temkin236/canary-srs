@@ -47,6 +47,13 @@ Authoritative mapping of Functional Requirements (FR-1 through FR-46) to impleme
 | **FR-41** | "Delete Now" action cascading immediate purge of audit data | `backend/app/services/audit.py` | `DELETE /api/v1/audits/{secret}` | `backend/tests/unit/test_cleanup.py` | Passed |
 | **FR-42** | Automatic 7-day data retention cleanup job | `backend/app/jobs/cleanup.py` | Cron / Worker | `backend/tests/unit/test_cleanup.py` | Passed |
 | **FR-43** | Human-labeled baseline sample calibration with Wilson interval | `backend/app/services/calibration.py` | `POST /api/v1/audits` | `backend/tests/unit/test_calibration.py` | Passed |
+| **FR-43a** | Benchmark suite & dataset management with ground-truth isolation | `backend/app/models/benchmark.py` | `/api/v1/benchmarks/suites` | `backend/tests/integration/test_benchmark_api.py` | Passed |
+| **FR-43b** | Deterministic synthetic benchmark generator with hard negative controls | `backend/app/services/benchmark_generator.py` | `POST /api/v1/benchmarks/generate` | `backend/tests/unit/test_benchmark_generator.py` | Passed |
+| **FR-43c** | Custom dataset upload & formula-safe validation | `backend/app/services/benchmark_validator.py` | `POST /api/v1/benchmarks/upload` | `backend/tests/unit/test_benchmark_validator.py` | Passed |
+| **FR-43d** | Full confusion matrix & Wilson 95% score intervals with safe null handling | `backend/app/services/benchmark_evaluator.py` | `POST /api/v1/benchmarks/suites/{id}/runs` | `backend/tests/unit/test_benchmark_metrics.py` | Passed |
+| **FR-43e** | Independent per-detector evaluation with denominator rules | `backend/app/services/benchmark_evaluator.py` | `GET /api/v1/benchmarks/runs/{id}` | `backend/tests/unit/test_benchmark_metrics.py` | Passed |
+| **FR-43f** | Interactive threshold calibration lab with SVG ROC and PR curves | `backend/app/services/benchmark_evaluator.py` | `/benchmarks` | `frontend/tests/Benchmark.test.tsx` | Passed |
+| **FR-43g** | Statistical run comparison across engine/dataset/threshold versions | `backend/app/api/v1/benchmarks.py` | `GET /api/v1/benchmarks/runs/compare` | `backend/tests/integration/test_benchmark_api.py` | Passed |
 | **FR-44** | Reproducible evaluation CLI script (`scripts/evaluate.py`) | `scripts/evaluate.py` | CLI Command | `backend/tests/integration/test_eval.py` | Passed |
 | **FR-45** | Real measured Accuracy page loading latest evaluation artifact | `frontend/src/pages/AccuracyPage.tsx` | `/accuracy` | `frontend/tests/AccuracyPage.test.tsx` | Passed |
 | **FR-46** | Full website navigation: Home, How it works, Prepare, Audit, Accuracy, Privacy, Terms, Contact | `frontend/src/pages/` | All Routes | `frontend/tests/Navigation.test.tsx` | Passed |
