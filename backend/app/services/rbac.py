@@ -43,6 +43,11 @@ class Permission(str, Enum):
     # Analytics & Dashboards
     ANALYTICS_READ = "analytics:read"
 
+    # Provenance
+    PROVENANCE_READ = "provenance:read"
+    PROVENANCE_VERIFY = "provenance:verify"
+    PROVENANCE_EXPORT = "provenance:export"
+
 
 ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
     Role.OWNER: {
@@ -65,6 +70,9 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.BENCHMARK_CREATE,
         Permission.BENCHMARK_DELETE,
         Permission.ANALYTICS_READ,
+        Permission.PROVENANCE_READ,
+        Permission.PROVENANCE_VERIFY,
+        Permission.PROVENANCE_EXPORT,
     },
     Role.ADMIN: {
         Permission.ORGANIZATION_READ,
@@ -84,6 +92,9 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.BENCHMARK_CREATE,
         Permission.BENCHMARK_DELETE,
         Permission.ANALYTICS_READ,
+        Permission.PROVENANCE_READ,
+        Permission.PROVENANCE_VERIFY,
+        Permission.PROVENANCE_EXPORT,
     },
     Role.REVIEWER: {
         Permission.ORGANIZATION_READ,
@@ -95,6 +106,9 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.BENCHMARK_READ,
         Permission.BENCHMARK_CREATE,
         Permission.ANALYTICS_READ,
+        Permission.PROVENANCE_READ,
+        Permission.PROVENANCE_VERIFY,
+        Permission.PROVENANCE_EXPORT,
     },
     Role.ANALYST: {
         Permission.ORGANIZATION_READ,
@@ -103,6 +117,9 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.INVESTIGATION_READ,
         Permission.BENCHMARK_READ,
         Permission.ANALYTICS_READ,
+        Permission.PROVENANCE_READ,
+        Permission.PROVENANCE_VERIFY,
+        Permission.PROVENANCE_EXPORT,
     },
 }
 

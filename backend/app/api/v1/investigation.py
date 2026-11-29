@@ -29,6 +29,7 @@ from app.schemas.investigation import (
     SideBySideComparisonResponse,
 )
 from app.services.isolation import verify_audit_access
+from app.services.provenance import record_provenance_event
 from app.services.rbac import Permission
 
 router = APIRouter(tags=["Investigation"])
@@ -358,6 +359,24 @@ def update_finding_review_status(
         created_at=now,
     )
     db.add(history_entry)
+
+    # Provenance Event for Human Review & Adjudication (Milestone 6)
+    if finding.audit and finding.audit.dataset_provenance:
+        record_provenance_event(
+            db=db,
+            provenance_id=finding.audit.dataset_provenance.id,
+            event_type="dataset.reviewed",
+            payload={
+                "finding_id": finding.id,
+                "action": action,
+                "previous_status": previous_status,
+                "new_status": new_status,
+                "reviewer_id": payload.reviewer_id,
+            },
+            actor_user_id=current_user.id if current_user else payload.reviewer_id,
+            organization_id=finding.audit.organization_id,
+        )
+
     db.commit()
     db.refresh(finding)
 

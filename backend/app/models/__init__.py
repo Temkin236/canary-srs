@@ -21,6 +21,12 @@ from app.models.organization import (
     OrganizationInvitation,
     OrganizationMembership,
 )
+from app.models.provenance import (
+    DatasetProvenance,
+    DatasetVersion,
+    ProcessingSnapshot,
+    ProvenanceEvent,
+)
 from app.models.user import User
 
 __all__ = [
@@ -42,4 +48,8 @@ __all__ = [
     "OrganizationMembership",
     "OrganizationInvitation",
     "OrganizationAuditLog",
+    "DatasetProvenance",
+    "DatasetVersion",
+    "ProvenanceEvent",
+    "ProcessingSnapshot",
 ]

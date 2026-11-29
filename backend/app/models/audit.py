@@ -62,6 +62,7 @@ class Audit(Base):
     job_state = relationship(
         "JobState", back_populates="audit", uselist=False, cascade="all, delete-orphan"
     )
+    dataset_provenance = relationship("DatasetProvenance", back_populates="audit", uselist=False)
 
 
 class AuditAnswer(Base):

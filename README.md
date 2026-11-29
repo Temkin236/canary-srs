@@ -4,7 +4,7 @@
 ### Contamination Audit for Human-Written Datasets
 
 [![CI Status](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml/badge.svg)](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml)
-[![Tests: 150 Passed](https://img.shields.io/badge/Tests-150%20Passed-10B981.svg)](docs/TESTING.md)
+[![Tests: 166 Passed](https://img.shields.io/badge/Tests-166%20Passed-10B981.svg)](docs/TESTING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3B82F6.svg)](https://www.python.org/)
 [![FastAPI: 0.115+](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com/)
@@ -94,6 +94,7 @@ Generic AI detectors rely on subjective **stylometry**, uncalibrated **perplexit
 
 ## ✨ Key Features
 
+- **Dataset Provenance, Lineage & Audit History (`/provenance`)**: Comprehensive dataset origin tracking, dual-layer cryptographic hashing (raw byte SHA-256 and `canary-canonical-v1` logical normalization), immutable dataset versioning with schema fingerprints, append-only tamper-evident hash-chain events, interactive chain verification, detection/benchmark execution snapshots, DAG lineage graphs, and formula-safe CSV/JSON/Markdown exports ([docs](docs/DATASET_PROVENANCE_AND_AUDIT_HISTORY.md)).
 - **Organizations, Memberships & Role-Based Access Control (`/organizations`)**: Multi-tenant workspace architecture with strict server-side tenant isolation (cross-tenant requests return non-disclosing 404s), four roles (`owner`, `admin`, `reviewer`, `analyst`), cryptographically secure one-time invitations with SHA-256 token hashing, ownership preservation invariants, and immutable administrative audit trails ([docs](docs/ORGANIZATIONS_AND_RBAC.md)).
 - **Benchmark Laboratory & Calibration (`/benchmarks`)**: Scientifically grounded evaluation platform featuring deterministic synthetic generation with negative controls, custom dataset validation, exact Wilson 95% confidence intervals, independent per-detector metrics, interactive ROC & Precision-Recall curves, and threshold comparison lab ([docs](docs/BENCHMARK_LABORATORY.md)).
 - **Invisible Canary Marker Preparation (`/prepare`)**: Automatically injects cryptographically pseudorandom tokens encoded as invisible zero-width Unicode sequences (`\u200b`, `\u200c`, `\u200d`) or subtle instruction footnotes into task prompt datasets.

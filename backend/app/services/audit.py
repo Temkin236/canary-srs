@@ -16,6 +16,18 @@ def delete_audit_permanently(audit: Audit, db: Session) -> bool:
         audit_id = audit.id
         logger.info("Purging audit %s immediately from database", audit_id)
 
+        if audit.dataset_provenance:
+            from app.services.provenance import record_provenance_event
+
+            record_provenance_event(
+                db=db,
+                provenance_id=audit.dataset_provenance.id,
+                event_type="dataset.deleted",
+                payload={"audit_id": audit_id, "reason": "user_requested_purge"},
+                actor_user_id=audit.owner_id,
+                organization_id=audit.organization_id,
+            )
+
         # Deleting the parent audit row cascades to all child tables
         # (answers, markers, check_results, findings, reference_answers, calibration, job_state)
         # via SQLAlchemy cascade="all, delete-orphan" and ON DELETE CASCADE foreign keys.

@@ -65,6 +65,10 @@ class Organization(Base):
         "BenchmarkSuite",
         back_populates="organization",
     )
+    dataset_provenances = relationship(
+        "DatasetProvenance",
+        back_populates="organization",
+    )
 
 
 class OrganizationMembership(Base):

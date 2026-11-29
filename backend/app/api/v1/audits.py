@@ -23,6 +23,7 @@ from app.schemas.dataset import DatasetValidationResponse
 from app.services.audit import delete_audit_permanently
 from app.services.dataset import validate_and_parse_dataset
 from app.services.isolation import verify_audit_access
+from app.services.provenance import create_initial_provenance_and_version
 from app.services.rbac import Permission, has_permission
 from app.services.storage import save_uploaded_file
 
@@ -209,6 +210,20 @@ async def create_audit_endpoint(
         last_heartbeat=now_utc,
     )
     db.add(job_state)
+
+    # Initialize Dataset Provenance & Version 1 (Milestone 6)
+    create_initial_provenance_and_version(
+        db=db,
+        filename=safe_name,
+        content_bytes=content,
+        parsed_records=parsed_rows,
+        organization_id=target_org if target_org else None,
+        audit_id=audit_id,
+        actor_user_id=current_user.id if current_user else None,
+        source_type="csv_upload",
+        retention_expires_at=expires_at,
+    )
+
     db.commit()
 
     # Enqueue execution job (FR-32)

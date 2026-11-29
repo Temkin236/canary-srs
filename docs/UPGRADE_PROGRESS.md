@@ -14,7 +14,7 @@ This document tracks the incremental professionalization and upgrade of the Cana
 | **Milestone 3** | Dataset Quality Analytics | `feat/dataset-quality-analytics` | PR #13 | **Completed** | 63 Backend / 20 Frontend |
 | **Milestone 4** | Benchmark Laboratory and Calibration | `feat/benchmark-laboratory` | Pending | **Completed** | 100 Backend / 26 Frontend |
 | **Milestone 5** | Organizations, Memberships and RBAC | `feat/organizations-rbac` | Pending | **Completed** | 119 Backend / 31 Frontend |
-| **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance` | Pending | Planned | — |
+| **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance-audit-history` | Pending | **Completed** | 131 Backend / 35 Frontend |
 | **Milestone 7** | Contamination Relationship Graph | `feat/contamination-graph` | Pending | Planned | — |
 | **Milestone 8** | Professional Report Generation (PDF/HTML/CSV/JSON) | `feat/professional-reports` | Pending | Planned | — |
 | **Milestone 9** | Public API and Developer Experience (API Keys, SDK) | `feat/public-api-sdk` | Pending | Planned | — |
@@ -195,6 +195,42 @@ This document tracks the incremental professionalization and upgrade of the Cana
   - Backend: 119 passed (+19 new unit, integration, and tenant isolation tests).
   - Frontend: 31 passed (+5 new component tests in `Organization.test.tsx`).
   - Total automated tests: 150 passed (100% pass rate).
+  - Ruff: 0 errors, 100% formatted.
+  - TypeScript: 0 errors (`tsc && vite build`).
+  - Vite production build: passed (`dist/assets/index-*.js`).
+
+---
+
+### Milestone 6: Dataset Provenance, Data Lineage & Immutable Audit History
+- **Status**: Completed
+- **Branch**: `feat/dataset-provenance-audit-history`
+- **Files Modified/Created**:
+  - `backend/app/models/provenance.py`: Comprehensive provenance data models (`DatasetProvenance`, `DatasetVersion`, `ProvenanceEvent`, `ProcessingSnapshot`).
+  - `backend/alembic/versions/1baf08f8cf77_add_dataset_provenance_and_audit_history.py`: Reversible database migration adding 4 tables, unique constraints, and indexes.
+  - `backend/app/services/provenance.py`: Core provenance service providing raw SHA-256 byte hashing, `canary-canonical-v1` logical hashing, append-only tamper-evident hash-chain linking, chain verification, snapshot recording, DAG lineage graph construction, formula-safe CSV export, and Markdown report generation.
+  - `backend/app/services/rbac.py`: Added `PROVENANCE_READ`, `PROVENANCE_VERIFY`, `PROVENANCE_EXPORT` permissions.
+  - `backend/app/services/isolation.py`: Added `verify_provenance_access` enforcing non-disclosing 404 tenant isolation.
+  - `backend/app/services/audit.py`: Updated `delete_audit_permanently` to append `dataset.deleted` lifecycle event.
+  - `backend/app/jobs/runner.py`: Linked audit execution to provenance lifecycle (`dataset.analysis_started`, `dataset.analysis_completed`, `dataset.analysis_failed`).
+  - `backend/app/api/v1/investigation.py`: Linked reviewer adjudication to provenance event chain (`dataset.reviewed`).
+  - `backend/app/api/v1/audits.py`: Integrated initial provenance registration on upload.
+  - `backend/app/api/v1/provenance.py`: REST API router mounted at `/api/v1/provenance`.
+  - `frontend/src/types/provenance.ts`: TypeScript type definitions.
+  - `frontend/src/services/provenance.ts`: API client functions.
+  - `frontend/src/pages/ProvenancePage.tsx`: Dataset provenance dashboard with stat cards, search, and datasets table.
+  - `frontend/src/pages/ProvenanceDetailPage.tsx`: 6-tab provenance workspace (Overview, Lineage Timeline, Versions, Event Trail, Chain Verification, Snapshots) with interactive verification, JSON/CSV exports, and Markdown report download.
+  - `frontend/src/components/layout/Navbar.tsx`: Added navigation link for Provenance.
+  - `frontend/src/App.tsx`: Mounted `/provenance` and `/provenance/:provenanceId` routes.
+  - `docs/DATASET_PROVENANCE_AND_AUDIT_HISTORY.md`: Authoritative technical specification.
+  - `backend/tests/unit/test_provenance_hashing.py`: Hashing and canonicalization tests.
+  - `backend/tests/unit/test_provenance_chain.py`: Append-only hash chain and verification tests.
+  - `backend/tests/integration/test_provenance_api.py`: End-to-end API integration tests.
+  - `backend/tests/security/test_provenance_isolation.py`: Cross-tenant security tests.
+  - `frontend/tests/Provenance.test.tsx`: Component tests.
+- **Verified Tests**:
+  - Backend: 131 passed (+12 new unit, integration, and security tests).
+  - Frontend: 35 passed (+4 new component tests in `Provenance.test.tsx`).
+  - Total automated tests: 166 passed (100% pass rate).
   - Ruff: 0 errors, 100% formatted.
   - TypeScript: 0 errors (`tsc && vite build`).
   - Vite production build: passed (`dist/assets/index-*.js`).

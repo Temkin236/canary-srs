@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ShieldCheck, Compass, FileText, UploadCloud, BarChart2, LayoutDashboard, Sliders } from 'lucide-react';
+import { ShieldCheck, Compass, FileText, UploadCloud, BarChart2, LayoutDashboard, Sliders, GitBranch } from 'lucide-react';
 import { OrganizationSwitcher } from '../organization/OrganizationSwitcher';
 
 export const Navbar: React.FC = () => {
@@ -12,6 +12,7 @@ export const Navbar: React.FC = () => {
     { to: '/how-it-works', label: 'How It Works', icon: Compass },
     { to: '/prepare', label: 'Prepare Tasks', icon: FileText },
     { to: '/audit', label: 'Start Audit', icon: UploadCloud },
+    { to: '/provenance', label: 'Provenance', icon: GitBranch },
     { to: '/benchmarks', label: 'Benchmark Lab', icon: Sliders },
     { to: '/accuracy', label: 'Accuracy', icon: BarChart2 },
   ];
