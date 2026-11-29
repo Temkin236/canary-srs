@@ -1,11 +1,13 @@
 import datetime
 import difflib
 import uuid
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_optional_current_user
+from app.core.security import hash_secret_token
 from app.db.session import get_db
 from app.models.audit import (
     Audit,
@@ -15,6 +17,7 @@ from app.models.audit import (
     Marker,
     ReferenceAnswer,
 )
+from app.models.user import User
 from app.schemas.investigation import (
     ComparisonDiffSegment,
     DuplicateClusterItem,
@@ -25,6 +28,9 @@ from app.schemas.investigation import (
     MarkerInvestigationItem,
     SideBySideComparisonResponse,
 )
+from app.services.isolation import verify_audit_access
+from app.services.provenance import record_provenance_event
+from app.services.rbac import Permission
 
 router = APIRouter(tags=["Investigation"])
 
@@ -85,21 +91,16 @@ def _compute_diff_segments(source: str, target: str) -> List[ComparisonDiffSegme
     return segments
 
 
-@router.get("/audits/{audit_id}/investigate", response_model=InvestigationWorkspaceResponse)
-def get_audit_investigation_workspace(
+def _get_and_authorize_audit(
     audit_id: str,
-    db: Session = Depends(get_db),
-):
-    """Returns complete investigation payload for an audit: findings, worker answers,
-
-    markers, duplicate clusters, and reviewer status.
-    """
+    user: Optional[User],
+    organization_id: Optional[str],
+    permission: Permission,
+    db: Session,
+) -> Audit:
     audit = db.query(Audit).filter(Audit.id == audit_id).first()
     if not audit:
-        # Check if the parameter passed was a token hash or secret
-        from app.core.security import hash_audit_token
-
-        token_hash = hash_audit_token(audit_id)
+        token_hash = hash_secret_token(audit_id)
         audit = db.query(Audit).filter(Audit.token_hash == token_hash).first()
 
     if not audit:
@@ -107,6 +108,59 @@ def get_audit_investigation_workspace(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Audit workspace not found or expired under 7-day retention policy.",
         )
+
+    verify_audit_access(
+        audit=audit,
+        user=user,
+        organization_id=organization_id,
+        db=db,
+        required_permission=permission,
+    )
+    return audit
+
+
+def _get_and_authorize_finding(
+    finding_id: str,
+    user: Optional[User],
+    organization_id: Optional[str],
+    permission: Permission,
+    db: Session,
+) -> Finding:
+    finding = db.query(Finding).filter(Finding.id == finding_id).first()
+    if not finding:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+
+    audit = db.query(Audit).filter(Audit.id == finding.audit_id).first()
+    if audit:
+        verify_audit_access(
+            audit=audit,
+            user=user,
+            organization_id=organization_id,
+            db=db,
+            required_permission=permission,
+        )
+    return finding
+
+
+@router.get("/audits/{audit_id}/investigate", response_model=InvestigationWorkspaceResponse)
+def get_audit_investigation_workspace(
+    audit_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns complete investigation payload for an audit: findings, worker answers,
+    markers, duplicate clusters, and reviewer status.
+    Enforces multi-tenant isolation.
+    """
+    audit = _get_and_authorize_audit(
+        audit_id=audit_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.INVESTIGATION_READ,
+        db=db,
+    )
 
     # 1. Fetch Findings with correlated answers & history
     db_findings = db.query(Finding).filter(Finding.audit_id == audit.id).all()
@@ -214,7 +268,6 @@ def get_audit_investigation_workspace(
         )
         cluster_idx += 1
 
-    # 4. Calibration metrics
     cal_data = None
     if audit.calibration_run:
         c = audit.calibration_run
@@ -253,18 +306,22 @@ def get_audit_investigation_workspace(
 def update_finding_review_status(
     finding_id: str,
     payload: FindingReviewUpdateRequest,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
-    """Adjudicates a finding with an explicit human review status, notes, dismissal reasons,
-
-    and persists an immutable audit log entry.
     """
-    finding = db.query(Finding).filter(Finding.id == finding_id).first()
-    if not finding:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Finding not found.",
-        )
+    Adjudicates a finding with an explicit human review status, notes, dismissal reasons,
+    and persists an immutable audit log entry.
+    Enforces tenant isolation and INVESTIGATION_REVIEW permission.
+    """
+    finding = _get_and_authorize_finding(
+        finding_id=finding_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.INVESTIGATION_REVIEW,
+        db=db,
+    )
 
     previous_status = finding.review_status
     new_status = payload.review_status
@@ -302,6 +359,24 @@ def update_finding_review_status(
         created_at=now,
     )
     db.add(history_entry)
+
+    # Provenance Event for Human Review & Adjudication (Milestone 6)
+    if finding.audit and finding.audit.dataset_provenance:
+        record_provenance_event(
+            db=db,
+            provenance_id=finding.audit.dataset_provenance.id,
+            event_type="dataset.reviewed",
+            payload={
+                "finding_id": finding.id,
+                "action": action,
+                "previous_status": previous_status,
+                "new_status": new_status,
+                "reviewer_id": payload.reviewer_id,
+            },
+            actor_user_id=current_user.id if current_user else payload.reviewer_id,
+            organization_id=finding.audit.organization_id,
+        )
+
     db.commit()
     db.refresh(finding)
 
@@ -350,16 +425,22 @@ def update_finding_review_status(
 @router.get("/findings/{finding_id}/history", response_model=List[FindingReviewHistoryItem])
 def get_finding_review_history(
     finding_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """Returns chronological audit trail of human adjudications and notes for a finding."""
-    finding = db.query(Finding).filter(Finding.id == finding_id).first()
-    if not finding:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+    finding = _get_and_authorize_finding(
+        finding_id=finding_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.INVESTIGATION_READ,
+        db=db,
+    )
 
     history_records = (
         db.query(FindingReviewHistory)
-        .filter(FindingReviewHistory.finding_id == finding_id)
+        .filter(FindingReviewHistory.finding_id == finding.id)
         .order_by(FindingReviewHistory.created_at.desc())
         .all()
     )
@@ -383,15 +464,22 @@ def get_finding_review_history(
 @router.get("/findings/{finding_id}/comparison", response_model=SideBySideComparisonResponse)
 def get_finding_comparison(
     finding_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
-    """Computes side-by-side comparison between the worker answer and reference/duplicate answer
-
-    with highlighted diff segments and explainable metrics.
     """
-    finding = db.query(Finding).filter(Finding.id == finding_id).first()
-    if not finding:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+    Computes side-by-side comparison between the worker answer and reference/duplicate answer
+    with highlighted diff segments and explainable metrics.
+    Enforces tenant isolation.
+    """
+    finding = _get_and_authorize_finding(
+        finding_id=finding_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.INVESTIGATION_READ,
+        db=db,
+    )
 
     worker_answer = finding.audit_answer
     source_text = worker_answer.answer if worker_answer else (finding.evidence_text or "")

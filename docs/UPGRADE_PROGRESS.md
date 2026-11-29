@@ -12,9 +12,9 @@ This document tracks the incremental professionalization and upgrade of the Cana
 | **Milestone 1** | Design System & Professional Reviewer Dashboard | `feat/professional-dashboard` | PR #11 | **Completed** | 59 Backend / 12 Frontend |
 | **Milestone 2** | Advanced Evidence Investigation & Reviewer Workflow | `feat/evidence-investigation` | PR #12 | **Completed** | 60 Backend / 16 Frontend |
 | **Milestone 3** | Dataset Quality Analytics | `feat/dataset-quality-analytics` | PR #13 | **Completed** | 63 Backend / 20 Frontend |
-| **Milestone 4** | Benchmark Laboratory and Calibration | `feat/benchmark-laboratory` | Pending | Planned | — |
-| **Milestone 5** | Organizations, Memberships and RBAC | `feat/organizations-rbac` | Pending | Planned | — |
-| **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance` | Pending | Planned | — |
+| **Milestone 4** | Benchmark Laboratory and Calibration | `feat/benchmark-laboratory` | Pending | **Completed** | 100 Backend / 26 Frontend |
+| **Milestone 5** | Organizations, Memberships and RBAC | `feat/organizations-rbac` | Pending | **Completed** | 119 Backend / 31 Frontend |
+| **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance-audit-history` | Pending | **Completed** | 131 Backend / 35 Frontend |
 | **Milestone 7** | Contamination Relationship Graph | `feat/contamination-graph` | Pending | Planned | — |
 | **Milestone 8** | Professional Report Generation (PDF/HTML/CSV/JSON) | `feat/professional-reports` | Pending | Planned | — |
 | **Milestone 9** | Public API and Developer Experience (API Keys, SDK) | `feat/public-api-sdk` | Pending | Planned | — |
@@ -116,6 +116,124 @@ This document tracks the incremental professionalization and upgrade of the Cana
   - Ruff: 0 errors, 100% formatted.
   - TypeScript: 0 errors (`tsc --noEmit`).
   - Vite build: passed (`dist/assets/index-*.js`).
+
+---
+
+### Milestone 4: Benchmark Laboratory and Calibration
+- **Status**: Completed
+- **Branch**: `feat/benchmark-laboratory`
+- **Architectural Scope**:
+  - Implemented reproducible, scientifically grounded Benchmark Laboratory & Calibration platform adhering strictly to "Evidence, Not Verdict".
+  - Ground-truth isolation: Ground-truth labels (`clean`, `marker_contamination`, `duplicate_contamination`, `similarity_contamination`, `velocity_anomaly`, `mixed_evidence`) are strictly isolated from detection pipelines to eliminate data leakage.
+  - Deterministic synthetic generator (`SyntheticBenchmarkGenerator`): Generates multi-domain text corpora (astronomy, biochemistry, distributed systems, constitutional law) with seeded random engines (`random.Random(seed)`), exact markers, zero-width spaces, typo markers, cross-worker exact/near duplicates, typing velocity anomalies, and difficult shared-domain negative controls.
+  - Custom dataset upload validator: Robust CSV and JSONL parsing with row-by-row validation, duplicate ID rejection, invalid task relationship defense, and CSV formula injection protection escaping (`=`, `+`, `-`, `@`, `\t`, `\r`).
+  - Mathematically verified statistical evaluation engine (`BenchmarkEvaluator`): Computes 2×2 contingency matrix (TP, FP, TN, FN), Accuracy, Precision (PPV), Recall (TPR), Specificity (TNR), F1 score, False Positive Rate (FPR), and Negative Predictive Value (NPV). Computes exact Wilson score 95% confidence intervals ($z \approx 1.95996$) with correct negative denominator for FPR ($FP / (FP + TN)$) and safe `null` representation for zero-denominator edge cases.
+  - Independent per-detector evaluation: Evaluates Hidden Canary Marker Detection, AI Reference/Peer Similarity, Cross-Worker Duplicates, and Typing Velocity Plausibility with explicit denominator applicability rules (e.g. speed check requires non-zero duration; similarity requires reference answers; duplicates require multi-worker tasks).
+  - Interactive threshold calibration lab: Sweeps high, medium, and low evidence configurations against fixed benchmark datasets; plots empirical ROC and Precision-Recall SVG curves; presents threshold comparison tables; and generates advisory operating point recommendations (production thresholds are never modified automatically).
+  - Side-by-side run comparison: Computes statistical deltas across engine versions, dataset versions, and threshold configurations with statistical comparability verification.
+- **Files Modified/Created**:
+  - `backend/app/models/benchmark.py`: Models `BenchmarkSuite`, `BenchmarkDataset`, and `BenchmarkRun` with cascading deletes, JSON columns, and indexes.
+  - `backend/app/models/__init__.py`: Registered all models.
+  - `backend/alembic/versions/862ce6a15ef1_add_benchmark_laboratory_tables.py`: Reversible migration for benchmark laboratory tables.
+  - `backend/app/schemas/benchmark.py`: Pydantic v2 schemas for benchmark records, generation requests, metrics with CIs, calibration results, and run comparisons.
+  - `backend/app/services/benchmark_generator.py`: Deterministic synthetic generator with negative controls.
+  - `backend/app/services/benchmark_validator.py`: Dataset validation and formula injection sanitization.
+  - `backend/app/services/benchmark_evaluator.py`: Statistical evaluation engine with Wilson CIs and calibration sweeps.
+  - `backend/app/api/v1/benchmarks.py`: Full REST API mounted at `/api/v1/benchmarks` for suites, datasets, runs, calibration, export, and comparisons.
+  - `backend/app/api/v1/router.py`: Mounted benchmarks router.
+  - `backend/tests/unit/test_benchmark_metrics.py`: Mathematical tests for Wilson intervals and confusion matrix metrics.
+  - `backend/tests/unit/test_benchmark_generator.py`: Deterministic reproducibility and category distribution tests.
+  - `backend/tests/unit/test_benchmark_validator.py`: CSV/JSONL parsing, row error, and formula injection tests.
+  - `backend/tests/integration/test_benchmark_api.py`: Integration tests for full benchmark lifecycle.
+  - `frontend/src/types/benchmark.ts`: TypeScript interfaces for benchmark models.
+  - `frontend/src/components/benchmark/ConfusionMatrixCard.tsx`: Visual 2×2 contingency matrix card.
+  - `frontend/src/components/benchmark/PerDetectorBreakdown.tsx`: Independent per-detector breakdown table.
+  - `frontend/src/components/benchmark/CalibrationLabView.tsx`: Interactive calibration view with SVG ROC and PR curves.
+  - `frontend/src/components/benchmark/CreateBenchmarkModal.tsx`: Tabbed modal for synthetic generation and CSV/JSONL uploads.
+  - `frontend/src/components/benchmark/RunComparisonModal.tsx`: Side-by-side run comparison modal.
+  - `frontend/src/pages/BenchmarkPage.tsx`: Interactive Benchmark Laboratory workspace.
+  - `frontend/src/App.tsx`: Added `/benchmarks` route.
+  - `frontend/src/components/layout/Navbar.tsx`: Added "Benchmark Lab" navigation link.
+  - `frontend/src/pages/AccuracyPage.tsx`: Added interactive laboratory promotion banner.
+  - `frontend/tests/Benchmark.test.tsx`: Component tests for Benchmark Laboratory workspaces.
+- **Verified Tests**:
+  - Backend: 100 passed (+22 new tests across unit and integration).
+  - Frontend: 26 passed (+6 new component tests in `Benchmark.test.tsx`).
+  - Total automated tests: 126 passed (100% pass rate).
+  - Ruff: 0 errors, 100% formatted (79 files checked).
+  - TypeScript: 0 errors (`tsc && vite build`).
+  - Vite production build: passed (`dist/assets/index-*.js`).
+
+---
+
+### Milestone 5: Organizations, Memberships & Role-Based Access Control (RBAC)
+- **Status**: Completed
+- **Branch**: `feat/organizations-rbac`
+- **Files Modified/Created**:
+  - `backend/app/models/user.py`: Added `User` account model with PBKDF2-HMAC-SHA256 password hashing.
+  - `backend/app/models/organization.py`: Created `Organization`, `OrganizationMembership`, `OrganizationInvitation`, and `OrganizationAuditLog`.
+  - `backend/alembic/versions/66c6c2828ddf_add_organizations_memberships_and_rbac.py`: Reversible batch-mode Alembic migration with foreign keys and unique constraints.
+  - `backend/app/core/auth.py`: Token generation, cryptographic invitation hashing, and password hashing.
+  - `backend/app/services/rbac.py`: Centralized permission registry, 4 primary roles (`owner`, `admin`, `reviewer`, `analyst`), and role hierarchy.
+  - `backend/app/services/isolation.py`: Server-side tenant isolation enforcement dependencies.
+  - `backend/app/services/organization.py`: Membership lifecycle, invitation workflows, last-owner invariants, atomic ownership transfer, and audit logging.
+  - `backend/app/api/v1/auth.py` & `backend/app/api/v1/organizations.py`: Comprehensive REST API for auth and organizations.
+  - `backend/app/api/v1/audits.py`, `dashboard.py`, `investigation.py`, `benchmarks.py`: Hardened with tenant isolation and non-disclosing 404 responses.
+  - `backend/tests/unit/test_auth.py`, `test_rbac_policy.py`, `test_invitation_security.py`: Comprehensive unit tests.
+  - `backend/tests/integration/test_organizations_api.py` & `backend/tests/security/test_tenant_isolation.py`: Integration and cross-tenant security tests.
+  - `frontend/src/types/organization.ts`: TypeScript definitions for multi-tenant entities.
+  - `frontend/src/services/organization.ts`: API client methods for organizations, members, invitations, and audit logs.
+  - `frontend/src/context/OrganizationContext.tsx`: React state management for active organization and role capabilities.
+  - `frontend/src/components/organization/OrganizationSwitcher.tsx`: Navbar switcher dropdown with role badges.
+  - `frontend/src/components/organization/AuthModal.tsx`: Modal for Sign In and Account Creation.
+  - `frontend/src/pages/OrganizationsPage.tsx`: Organization management workspace.
+  - `frontend/src/pages/OrganizationDetailPage.tsx`: 5-tab workspace (Overview, Members, Invitations, Audit Trail, Settings).
+  - `frontend/src/pages/AcceptInvitationPage.tsx`: Cryptographic invitation acceptance page.
+  - `frontend/tests/Organization.test.tsx`: Vitest component tests.
+  - `docs/ORGANIZATIONS_AND_RBAC.md`: Architectural specification and permission matrix.
+- **Verified Tests**:
+  - Backend: 119 passed (+19 new unit, integration, and tenant isolation tests).
+  - Frontend: 31 passed (+5 new component tests in `Organization.test.tsx`).
+  - Total automated tests: 150 passed (100% pass rate).
+  - Ruff: 0 errors, 100% formatted.
+  - TypeScript: 0 errors (`tsc && vite build`).
+  - Vite production build: passed (`dist/assets/index-*.js`).
+
+---
+
+### Milestone 6: Dataset Provenance, Data Lineage & Immutable Audit History
+- **Status**: Completed
+- **Branch**: `feat/dataset-provenance-audit-history`
+- **Files Modified/Created**:
+  - `backend/app/models/provenance.py`: Comprehensive provenance data models (`DatasetProvenance`, `DatasetVersion`, `ProvenanceEvent`, `ProcessingSnapshot`).
+  - `backend/alembic/versions/1baf08f8cf77_add_dataset_provenance_and_audit_history.py`: Reversible database migration adding 4 tables, unique constraints, and indexes.
+  - `backend/app/services/provenance.py`: Core provenance service providing raw SHA-256 byte hashing, `canary-canonical-v1` logical hashing, append-only tamper-evident hash-chain linking, chain verification, snapshot recording, DAG lineage graph construction, formula-safe CSV export, and Markdown report generation.
+  - `backend/app/services/rbac.py`: Added `PROVENANCE_READ`, `PROVENANCE_VERIFY`, `PROVENANCE_EXPORT` permissions.
+  - `backend/app/services/isolation.py`: Added `verify_provenance_access` enforcing non-disclosing 404 tenant isolation.
+  - `backend/app/services/audit.py`: Updated `delete_audit_permanently` to append `dataset.deleted` lifecycle event.
+  - `backend/app/jobs/runner.py`: Linked audit execution to provenance lifecycle (`dataset.analysis_started`, `dataset.analysis_completed`, `dataset.analysis_failed`).
+  - `backend/app/api/v1/investigation.py`: Linked reviewer adjudication to provenance event chain (`dataset.reviewed`).
+  - `backend/app/api/v1/audits.py`: Integrated initial provenance registration on upload.
+  - `backend/app/api/v1/provenance.py`: REST API router mounted at `/api/v1/provenance`.
+  - `frontend/src/types/provenance.ts`: TypeScript type definitions.
+  - `frontend/src/services/provenance.ts`: API client functions.
+  - `frontend/src/pages/ProvenancePage.tsx`: Dataset provenance dashboard with stat cards, search, and datasets table.
+  - `frontend/src/pages/ProvenanceDetailPage.tsx`: 6-tab provenance workspace (Overview, Lineage Timeline, Versions, Event Trail, Chain Verification, Snapshots) with interactive verification, JSON/CSV exports, and Markdown report download.
+  - `frontend/src/components/layout/Navbar.tsx`: Added navigation link for Provenance.
+  - `frontend/src/App.tsx`: Mounted `/provenance` and `/provenance/:provenanceId` routes.
+  - `docs/DATASET_PROVENANCE_AND_AUDIT_HISTORY.md`: Authoritative technical specification.
+  - `backend/tests/unit/test_provenance_hashing.py`: Hashing and canonicalization tests.
+  - `backend/tests/unit/test_provenance_chain.py`: Append-only hash chain and verification tests.
+  - `backend/tests/integration/test_provenance_api.py`: End-to-end API integration tests.
+  - `backend/tests/security/test_provenance_isolation.py`: Cross-tenant security tests.
+  - `frontend/tests/Provenance.test.tsx`: Component tests.
+- **Verified Tests**:
+  - Backend: 131 passed (+12 new unit, integration, and security tests).
+  - Frontend: 35 passed (+4 new component tests in `Provenance.test.tsx`).
+  - Total automated tests: 166 passed (100% pass rate).
+  - Ruff: 0 errors, 100% formatted.
+  - TypeScript: 0 errors (`tsc && vite build`).
+  - Vite production build: passed (`dist/assets/index-*.js`).
 
 ---
 

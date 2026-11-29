@@ -20,6 +20,10 @@ from app.models.audit import (
     ReferenceAnswer,
 )
 from app.services.ai_provider import get_ai_provider
+from app.services.provenance import (
+    record_processing_snapshot,
+    record_provenance_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +65,15 @@ def execute_audit_job(audit_id: str) -> None:
         job_state.stage = "running"
         job_state.progress_percentage = 5
         job_state.last_heartbeat = datetime.datetime.now(datetime.timezone.utc)
+        if audit.dataset_provenance:
+            record_provenance_event(
+                db=db,
+                provenance_id=audit.dataset_provenance.id,
+                event_type="dataset.analysis_started",
+                payload={"audit_id": audit.id},
+                actor_user_id=audit.owner_id,
+                organization_id=audit.organization_id,
+            )
         db.commit()
 
         # Fetch all answers for this audit
@@ -368,6 +381,24 @@ def execute_audit_job(audit_id: str) -> None:
         job_state.progress_percentage = 100
         job_state.current_check = None
         job_state.last_heartbeat = datetime.datetime.now(datetime.timezone.utc)
+
+        if audit.dataset_provenance:
+            exec_duration_ms = int((time.monotonic() - start_monotonic) * 1000)
+            record_processing_snapshot(
+                db=db,
+                provenance_id=audit.dataset_provenance.id,
+                execution_type="audit_detection",
+                dataset_content_hash=audit.dataset_provenance.original_content_sha256,
+                detector_configurations=audit.config or {},
+                threshold_snapshot=audit.config or {},
+                summary_metrics=audit.summary_metrics or {},
+                execution_duration_ms=exec_duration_ms,
+                status=audit.status,
+                audit_id=audit.id,
+                actor_user_id=audit.owner_id,
+                organization_id=audit.organization_id,
+            )
+
         db.commit()
 
         logger.info(
@@ -384,6 +415,15 @@ def execute_audit_job(audit_id: str) -> None:
             audit = db.query(Audit).filter(Audit.id == audit_id).first()
             if audit:
                 audit.status = "failed"
+                if audit.dataset_provenance:
+                    record_provenance_event(
+                        db=db,
+                        provenance_id=audit.dataset_provenance.id,
+                        event_type="dataset.analysis_failed",
+                        payload={"error": str(e)},
+                        actor_user_id=audit.owner_id,
+                        organization_id=audit.organization_id,
+                    )
             job_state = db.query(JobState).filter(JobState.audit_id == audit_id).first()
             if job_state:
                 job_state.stage = "failed"

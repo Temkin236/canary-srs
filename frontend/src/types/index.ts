@@ -342,3 +342,6 @@ export interface DatasetQualityResponse {
   submission_time_analysis: SubmissionTimeStats;
   warnings: QualityWarning[];
 }
+
+export * from './organization';
+export * from './provenance';

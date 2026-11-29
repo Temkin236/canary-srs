@@ -35,11 +35,18 @@ class Audit(Base):
     summary_metrics = Column(JSON, default=dict, nullable=False)
     dataset_name = Column(String(256), default="dataset.csv", nullable=False)
     owner_id = Column(String(128), nullable=True)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at = Column(DateTime, default=get_utc_now, nullable=False)
     completed_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=False, index=True)
 
     # Relationships
+    organization = relationship("Organization", back_populates="audits")
     answers = relationship("AuditAnswer", back_populates="audit", cascade="all, delete-orphan")
     reference_answers = relationship(
         "ReferenceAnswer", back_populates="audit", cascade="all, delete-orphan"
@@ -55,6 +62,7 @@ class Audit(Base):
     job_state = relationship(
         "JobState", back_populates="audit", uselist=False, cascade="all, delete-orphan"
     )
+    dataset_provenance = relationship("DatasetProvenance", back_populates="audit", uselist=False)
 
 
 class AuditAnswer(Base):
