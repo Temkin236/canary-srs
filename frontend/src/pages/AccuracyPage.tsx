@@ -60,6 +60,25 @@ export const AccuracyPage: React.FC = () => {
           Canary evaluates detection rates and false-positive rates on ground-truth benchmark datasets
           using Wilson score confidence intervals. We report real measured values rather than speculative claims.
         </p>
+
+        {/* Milestone 4 Benchmark Lab Promotion */}
+        <div className="mt-6 p-4 rounded-xl border border-[#B8860B]/30 bg-[#FAF8F5] max-w-2xl mx-auto flex items-center justify-between text-left">
+          <div className="space-y-0.5">
+            <div className="text-xs font-mono font-semibold text-[#1C1917] flex items-center gap-1.5">
+              <span>Interactive Benchmark Laboratory & Calibration</span>
+              <span className="px-1.5 py-0.2 rounded text-[10px] bg-[#B8860B] text-white">New</span>
+            </div>
+            <p className="text-[11px] text-[#78716C]">
+              Run synthetic generation, upload custom datasets, compare ROC curves, and calibrate thresholds.
+            </p>
+          </div>
+          <a
+            href="/benchmarks"
+            className="px-3 py-1.5 rounded-lg text-xs font-mono font-medium bg-[#1C1917] text-white hover:bg-[#292524] transition-colors shrink-0 ml-4"
+          >
+            Launch Lab →
+          </a>
+        </div>
       </div>
 
       {loading ? (

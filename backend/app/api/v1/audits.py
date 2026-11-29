@@ -3,15 +3,18 @@ import json
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_optional_current_user
 from app.core.config import settings
 from app.core.security import generate_secret_token, hash_secret_token, sanitize_filename
 from app.db.session import get_db
 from app.jobs.queue import enqueue_audit_job
 from app.models.audit import Audit, AuditAnswer, CheckResult, Finding, JobState, Marker
+from app.models.organization import OrganizationMembership
+from app.models.user import User
 from app.reporting.csv_export import generate_csv_report
 from app.reporting.html_export import generate_html_report
 from app.reporting.json_export import generate_json_report
@@ -19,6 +22,8 @@ from app.schemas.audit import AuditCreateResponse, AuditStatusResponse
 from app.schemas.dataset import DatasetValidationResponse
 from app.services.audit import delete_audit_permanently
 from app.services.dataset import validate_and_parse_dataset
+from app.services.isolation import verify_audit_access
+from app.services.rbac import Permission, has_permission
 from app.services.storage import save_uploaded_file
 
 router = APIRouter(prefix="/audits", tags=["Audits"])
@@ -59,11 +64,15 @@ async def create_audit_endpoint(
     consent_external_ai: bool = Form(False),
     manifest_file: Optional[UploadFile] = File(None),
     manifest_json: Optional[str] = Form(None),
+    organization_id: Optional[str] = Form(None),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Initiates an asynchronous durable audit job.
-    Requirements FR-31 through FR-36:
+    Requirements FR-31 through FR-36 + Multi-Tenant Isolation:
+    - If organization_id is provided, enforces membership and AUDIT_CREATE permission.
     - Parses dataset and saves to path-traversal proof storage.
     - Generates a 256-bit cryptographically random secret token.
     - Stores only the SHA-256 hash in the database.
@@ -71,6 +80,33 @@ async def create_audit_endpoint(
     - Enqueues background worker execution.
     - Returns one-time raw secret token for client results retrieval.
     """
+    target_org = organization_id or x_organization_id
+    if target_org:
+        if not current_user:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required to create an audit within an organization",
+            )
+        membership = (
+            db.query(OrganizationMembership)
+            .filter(
+                OrganizationMembership.organization_id == target_org,
+                OrganizationMembership.user_id == current_user.id,
+                OrganizationMembership.status == "active",
+            )
+            .first()
+        )
+        if not membership:
+            raise HTTPException(
+                status_code=404,
+                detail="Organization not found",
+            )
+        if not has_permission(membership.role, Permission.AUDIT_CREATE):
+            raise HTTPException(
+                status_code=403,
+                detail="Insufficient permissions to create an audit in this organization",
+            )
+
     safe_name = sanitize_filename(file.filename or "dataset.csv")
     content = await file.read()
 
@@ -113,6 +149,8 @@ async def create_audit_endpoint(
         answers_count=len(parsed_rows),
         workers_count=len({r["worker_id"] for r in parsed_rows}),
         consent_external_ai=consent_external_ai,
+        organization_id=target_org if target_org else None,
+        owner_id=current_user.id if current_user else None,
         expires_at=expires_at,
         created_at=now_utc,
     )
@@ -188,36 +226,21 @@ async def create_audit_endpoint(
 @router.get("/{secret_token}/status", response_model=AuditStatusResponse)
 def get_audit_status_endpoint(
     secret_token: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Retrieves execution status for an active or completed audit using the secret token.
-    Never exposes raw tokens or private data without authentication.
+    Never exposes raw tokens or private data without authorization.
     """
-    token_hash = hash_secret_token(secret_token)
-    audit = db.query(Audit).filter(Audit.token_hash == token_hash).first()
-
-    if not audit:
-        raise HTTPException(
-            status_code=404,
-            detail="Audit not found or secret link is invalid.",
-        )
-
-    # Expiry verification
-    now_utc = datetime.datetime.now(datetime.timezone.utc)
-    # Handle both naive and timezone-aware datetime comparisons
-    audit_exp = audit.expires_at
-    if audit_exp.tzinfo is None:
-        audit_exp = audit_exp.replace(tzinfo=datetime.timezone.utc)
-
-    if now_utc > audit_exp:
-        raise HTTPException(
-            status_code=410,
-            detail=(
-                "This audit has expired and its data has been purged "
-                "under the 7-day retention policy."
-            ),
-        )
+    audit = _get_authenticated_audit(
+        secret_token=secret_token,
+        user=current_user,
+        organization_id=x_organization_id,
+        required_permission=Permission.AUDIT_READ,
+        db=db,
+    )
 
     job_state = db.query(JobState).filter(JobState.audit_id == audit.id).first()
 
@@ -246,12 +269,20 @@ def get_audit_status_endpoint(
 @router.get("/{secret_token}/report")
 def get_audit_report_endpoint(
     secret_token: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Retrieves full audit report including executive summary, check status, and findings (FR-37).
     """
-    audit = _get_authenticated_audit(secret_token, db)
+    audit = _get_authenticated_audit(
+        secret_token=secret_token,
+        user=current_user,
+        organization_id=x_organization_id,
+        required_permission=Permission.AUDIT_READ,
+        db=db,
+    )
     findings = db.query(Finding).filter(Finding.audit_id == audit.id).all()
     check_results = db.query(CheckResult).filter(CheckResult.audit_id == audit.id).all()
 
@@ -261,12 +292,20 @@ def get_audit_report_endpoint(
 @router.get("/{secret_token}/export.html", response_class=HTMLResponse)
 def export_html_report_endpoint(
     secret_token: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Exports a 100% self-contained offline HTML audit report with inline CSS (FR-38).
     """
-    audit = _get_authenticated_audit(secret_token, db)
+    audit = _get_authenticated_audit(
+        secret_token=secret_token,
+        user=current_user,
+        organization_id=x_organization_id,
+        required_permission=Permission.AUDIT_READ,
+        db=db,
+    )
     findings = db.query(Finding).filter(Finding.audit_id == audit.id).all()
     check_results = db.query(CheckResult).filter(CheckResult.audit_id == audit.id).all()
 
@@ -280,12 +319,20 @@ def export_html_report_endpoint(
 @router.get("/{secret_token}/export.csv")
 def export_csv_report_endpoint(
     secret_token: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Exports formula-injection protected CSV of audit findings (FR-39).
     """
-    audit = _get_authenticated_audit(secret_token, db)
+    audit = _get_authenticated_audit(
+        secret_token=secret_token,
+        user=current_user,
+        organization_id=x_organization_id,
+        required_permission=Permission.AUDIT_READ,
+        db=db,
+    )
     findings = db.query(Finding).filter(Finding.audit_id == audit.id).all()
 
     csv_data = generate_csv_report(audit, findings)
@@ -299,12 +346,20 @@ def export_csv_report_endpoint(
 @router.get("/{secret_token}/export.json")
 def export_json_report_endpoint(
     secret_token: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Exports machine-readable JSON of audit metadata and findings (FR-40).
     """
-    audit = _get_authenticated_audit(secret_token, db)
+    audit = _get_authenticated_audit(
+        secret_token=secret_token,
+        user=current_user,
+        organization_id=x_organization_id,
+        required_permission=Permission.AUDIT_READ,
+        db=db,
+    )
     findings = db.query(Finding).filter(Finding.audit_id == audit.id).all()
     check_results = db.query(CheckResult).filter(CheckResult.audit_id == audit.id).all()
 
@@ -319,12 +374,20 @@ def export_json_report_endpoint(
 @router.delete("/{secret_token}")
 def delete_audit_endpoint(
     secret_token: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     'Delete Now' immediate purge action cascading complete deletion of audit data (FR-41).
     """
-    audit = _get_authenticated_audit(secret_token, db)
+    audit = _get_authenticated_audit(
+        secret_token=secret_token,
+        user=current_user,
+        organization_id=x_organization_id,
+        required_permission=Permission.AUDIT_DELETE,
+        db=db,
+    )
     success = delete_audit_permanently(audit, db)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to purge audit data.")
@@ -332,7 +395,13 @@ def delete_audit_endpoint(
     return {"message": "Audit and all associated data permanently deleted."}
 
 
-def _get_authenticated_audit(secret_token: str, db: Session) -> Audit:
+def _get_authenticated_audit(
+    secret_token: str,
+    user: Optional[User] = None,
+    organization_id: Optional[str] = None,
+    required_permission: Optional[Permission] = None,
+    db: Session = Depends(get_db),
+) -> Audit:
     token_hash = hash_secret_token(secret_token)
     audit = db.query(Audit).filter(Audit.token_hash == token_hash).first()
 
@@ -341,6 +410,15 @@ def _get_authenticated_audit(secret_token: str, db: Session) -> Audit:
             status_code=404,
             detail="Audit not found or secret link is invalid.",
         )
+
+    # Verify organization isolation if associated with an organization
+    verify_audit_access(
+        audit=audit,
+        user=user,
+        organization_id=organization_id,
+        db=db,
+        required_permission=required_permission,
+    )
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     audit_exp = audit.expires_at
