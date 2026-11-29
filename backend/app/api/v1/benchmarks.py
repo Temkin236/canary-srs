@@ -4,12 +4,14 @@ import json
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_optional_current_user
 from app.db.session import get_db
 from app.models.benchmark import BenchmarkDataset, BenchmarkRun, BenchmarkSuite
+from app.models.user import User
 from app.schemas.benchmark import (
     BenchmarkDatasetResponse,
     BenchmarkRecordSchema,
@@ -30,8 +32,70 @@ from app.services.benchmark_validator import (
     export_benchmark_dataset_jsonl,
     parse_benchmark_file_content,
 )
+from app.services.isolation import get_user_membership, verify_benchmark_suite_access
+from app.services.rbac import Permission, has_permission
 
 router = APIRouter(prefix="/benchmarks", tags=["Benchmark Laboratory & Calibration"])
+
+
+def _get_authorized_suite(
+    suite_id: str,
+    user: Optional[User],
+    organization_id: Optional[str],
+    permission: Permission,
+    db: Session,
+) -> BenchmarkSuite:
+    suite = db.query(BenchmarkSuite).filter(BenchmarkSuite.id == suite_id).first()
+    if not suite:
+        raise HTTPException(status_code=404, detail="Benchmark suite not found.")
+    verify_benchmark_suite_access(
+        suite=suite,
+        user=user,
+        organization_id=organization_id,
+        db=db,
+        required_permission=permission,
+    )
+    return suite
+
+
+def _get_authorized_dataset(
+    suite_id: str,
+    dataset_id: str,
+    user: Optional[User],
+    organization_id: Optional[str],
+    permission: Permission,
+    db: Session,
+) -> BenchmarkDataset:
+    suite = _get_authorized_suite(suite_id, user, organization_id, permission, db)
+    dataset = (
+        db.query(BenchmarkDataset)
+        .filter(BenchmarkDataset.id == dataset_id, BenchmarkDataset.suite_id == suite.id)
+        .first()
+    )
+    if not dataset:
+        raise HTTPException(status_code=404, detail="Benchmark dataset not found.")
+    return dataset
+
+
+def _get_authorized_run(
+    run_id: str,
+    user: Optional[User],
+    organization_id: Optional[str],
+    permission: Permission,
+    db: Session,
+) -> BenchmarkRun:
+    run = db.query(BenchmarkRun).filter(BenchmarkRun.id == run_id).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Benchmark run not found.")
+    if run.suite:
+        verify_benchmark_suite_access(
+            suite=run.suite,
+            user=user,
+            organization_id=organization_id,
+            db=db,
+            required_permission=permission,
+        )
+    return run
 
 
 # ============================================================================
@@ -40,9 +104,29 @@ router = APIRouter(prefix="/benchmarks", tags=["Benchmark Laboratory & Calibrati
 
 
 @router.get("", response_model=List[BenchmarkSuiteResponse])
-def list_benchmark_suites(db: Session = Depends(get_db)):
-    """Lists all benchmark suites with summarized dataset and run counts."""
-    suites = db.query(BenchmarkSuite).order_by(BenchmarkSuite.created_at.desc()).all()
+def list_benchmark_suites(
+    organization_id: Optional[str] = Query(None),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Lists benchmark suites with summarized dataset and run counts.
+    Supports organization-scoped filtering.
+    """
+    target_org = organization_id or x_organization_id
+    query = db.query(BenchmarkSuite)
+    if target_org:
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        membership = get_user_membership(target_org, current_user, db)
+        if not membership:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        if not has_permission(membership.role, Permission.BENCHMARK_READ):
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        query = query.filter(BenchmarkSuite.organization_id == target_org)
+
+    suites = query.order_by(BenchmarkSuite.created_at.desc()).all()
     results = []
     for s in suites:
         latest_run = None
@@ -77,10 +161,27 @@ def list_benchmark_suites(db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=BenchmarkSuiteResponse, status_code=status.HTTP_201_CREATED)
-def create_benchmark_suite(payload: BenchmarkSuiteCreate, db: Session = Depends(get_db)):
-    """Creates a new named benchmark suite."""
+def create_benchmark_suite(
+    payload: BenchmarkSuiteCreate,
+    organization_id: Optional[str] = Query(None),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    """Creates a new named benchmark suite within an organization if provided."""
+    target_org = organization_id or x_organization_id
+    if target_org:
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        membership = get_user_membership(target_org, current_user, db)
+        if not membership:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        if not has_permission(membership.role, Permission.BENCHMARK_CREATE):
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+
     suite = BenchmarkSuite(
         id=str(uuid.uuid4()),
+        organization_id=target_org if target_org else None,
         name=payload.name.strip(),
         description=payload.description.strip() if payload.description else None,
     )
@@ -98,11 +199,20 @@ def create_benchmark_suite(payload: BenchmarkSuiteCreate, db: Session = Depends(
 
 
 @router.get("/{suite_id}", response_model=Dict[str, Any])
-def get_benchmark_suite(suite_id: str, db: Session = Depends(get_db)):
+def get_benchmark_suite(
+    suite_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
     """Retrieves benchmark suite details including its datasets and evaluation runs."""
-    suite = db.query(BenchmarkSuite).filter(BenchmarkSuite.id == suite_id).first()
-    if not suite:
-        raise HTTPException(status_code=404, detail="Benchmark suite not found.")
+    suite = _get_authorized_suite(
+        suite_id=suite_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
+    )
 
     datasets = [
         BenchmarkDatasetResponse(
@@ -149,11 +259,20 @@ def get_benchmark_suite(suite_id: str, db: Session = Depends(get_db)):
 
 
 @router.delete("/{suite_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_benchmark_suite(suite_id: str, db: Session = Depends(get_db)):
+def delete_benchmark_suite(
+    suite_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
     """Cascading deletion of a benchmark suite and all attached datasets/runs."""
-    suite = db.query(BenchmarkSuite).filter(BenchmarkSuite.id == suite_id).first()
-    if not suite:
-        raise HTTPException(status_code=404, detail="Benchmark suite not found.")
+    suite = _get_authorized_suite(
+        suite_id=suite_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_DELETE,
+        db=db,
+    )
     db.delete(suite)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -167,11 +286,13 @@ def delete_benchmark_suite(suite_id: str, db: Session = Depends(get_db)):
 @router.post("/generate", response_model=SyntheticGenerateResponse)
 def generate_synthetic_benchmark(
     payload: SyntheticGenerateRequest,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Generates a deterministic synthetic benchmark dataset (Phase 3).
-    Optionally attaches and saves the dataset to a benchmark suite.
+    Optionally attaches and saves the dataset to an authorized benchmark suite.
     """
     generator = SyntheticBenchmarkGenerator(payload)
     records, cat_counts, gt_counts, content_hash = generator.generate()
@@ -180,7 +301,13 @@ def generate_synthetic_benchmark(
     if payload.save_to_suite:
         suite = None
         if payload.suite_id:
-            suite = db.query(BenchmarkSuite).filter(BenchmarkSuite.id == payload.suite_id).first()
+            suite = _get_authorized_suite(
+                suite_id=payload.suite_id,
+                user=current_user,
+                organization_id=x_organization_id,
+                permission=Permission.BENCHMARK_CREATE,
+                db=db,
+            )
 
         if not suite:
             # Auto-create or use default suite
@@ -239,15 +366,21 @@ async def upload_custom_benchmark_dataset(
     file: UploadFile = File(...),
     dataset_name: Optional[str] = Query(None),
     version: str = Query("v1.0"),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Uploads and validates a custom labeled benchmark dataset in CSV or JSONL format (Phase 4).
-    Validates required fields, ground-truth labels, and integrity with row-level error reporting.
+    Uploads and validates a custom labeled benchmark dataset in CSV or JSONL format.
+    Enforces tenant isolation on suite.
     """
-    suite = db.query(BenchmarkSuite).filter(BenchmarkSuite.id == suite_id).first()
-    if not suite:
-        raise HTTPException(status_code=404, detail="Benchmark suite not found.")
+    suite = _get_authorized_suite(
+        suite_id=suite_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_CREATE,
+        db=db,
+    )
 
     content = await file.read()
     if len(content) > 10 * 1024 * 1024:  # 10 MB limit
@@ -302,16 +435,19 @@ def get_benchmark_dataset(
     suite_id: str,
     dataset_id: str,
     limit: int = Query(50, ge=1, le=500),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
-    """Retrieves benchmark dataset metadata and record previews."""
-    dataset = (
-        db.query(BenchmarkDataset)
-        .filter(BenchmarkDataset.id == dataset_id, BenchmarkDataset.suite_id == suite_id)
-        .first()
+    """Retrieves benchmark dataset metadata and record previews with tenant verification."""
+    dataset = _get_authorized_dataset(
+        suite_id=suite_id,
+        dataset_id=dataset_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
     )
-    if not dataset:
-        raise HTTPException(status_code=404, detail="Benchmark dataset not found.")
 
     records = dataset.records_json or []
     return {
@@ -333,16 +469,19 @@ def export_benchmark_dataset(
     suite_id: str,
     dataset_id: str,
     format: str = Query("csv", pattern="^(csv|jsonl)$"),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """Exports benchmark dataset as sanitized CSV or JSONL (Phase 11 Formula Injection defense)."""
-    dataset = (
-        db.query(BenchmarkDataset)
-        .filter(BenchmarkDataset.id == dataset_id, BenchmarkDataset.suite_id == suite_id)
-        .first()
+    dataset = _get_authorized_dataset(
+        suite_id=suite_id,
+        dataset_id=dataset_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
     )
-    if not dataset:
-        raise HTTPException(status_code=404, detail="Benchmark dataset not found.")
 
     records = dataset.records_json or []
     if format == "csv":
@@ -372,19 +511,25 @@ def export_benchmark_dataset(
 def execute_benchmark_run(
     suite_id: str,
     payload: BenchmarkRunCreate,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Executes a reproducible evaluation run on a benchmark dataset (Phases 5, 6, 7).
     Guarantees strict ground-truth isolation while measuring empirical detection performance.
     """
-    suite = db.query(BenchmarkSuite).filter(BenchmarkSuite.id == suite_id).first()
-    if not suite:
-        raise HTTPException(status_code=404, detail="Benchmark suite not found.")
+    suite = _get_authorized_suite(
+        suite_id=suite_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_CREATE,
+        db=db,
+    )
 
     dataset = (
         db.query(BenchmarkDataset)
-        .filter(BenchmarkDataset.id == payload.dataset_id, BenchmarkDataset.suite_id == suite_id)
+        .filter(BenchmarkDataset.id == payload.dataset_id, BenchmarkDataset.suite_id == suite.id)
         .first()
     )
     if not dataset:
@@ -444,19 +589,28 @@ def execute_benchmark_run(
 def compare_benchmark_runs(
     run_id_a: str = Query(..., description="First run ID"),
     run_id_b: str = Query(..., description="Second run ID"),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Direct side-by-side comparison between two benchmark runs (Phase 10).
     Verifies dataset equality and highlights differences in TPR, FPR, F1, and detector performance.
     """
-    run_a = db.query(BenchmarkRun).filter(BenchmarkRun.id == run_id_a).first()
-    run_b = db.query(BenchmarkRun).filter(BenchmarkRun.id == run_id_b).first()
-
-    if not run_a or not run_b:
-        raise HTTPException(
-            status_code=404, detail="One or both benchmark runs could not be found."
-        )
+    run_a = _get_authorized_run(
+        run_id=run_id_a,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
+    )
+    run_b = _get_authorized_run(
+        run_id=run_id_b,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
+    )
 
     is_same_dataset = run_a.dataset_id == run_b.dataset_id
     notes = []
@@ -527,11 +681,20 @@ def compare_benchmark_runs(
 
 
 @router.get("/runs/{run_id}", response_model=BenchmarkRunResponse)
-def get_benchmark_run(run_id: str, db: Session = Depends(get_db)):
+def get_benchmark_run(
+    run_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
     """Retrieves full details, confusion matrix, and Wilson CIs for a benchmark run."""
-    run = db.query(BenchmarkRun).filter(BenchmarkRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="Benchmark run not found.")
+    run = _get_authorized_run(
+        run_id=run_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
+    )
 
     return BenchmarkRunResponse(
         id=run.id,
@@ -555,15 +718,21 @@ def get_benchmark_run(run_id: str, db: Session = Depends(get_db)):
 @router.post("/runs/{run_id}/calibrate", response_model=CalibrationResultsSchema)
 def run_threshold_calibration(
     run_id: str,
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Runs interactive threshold calibration sweep on the run's dataset (Phase 7).
     Returns ROC operating points, PR curve points, and advisory recommendations.
     """
-    run = db.query(BenchmarkRun).filter(BenchmarkRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="Benchmark run not found.")
+    run = _get_authorized_run(
+        run_id=run_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_CREATE,
+        db=db,
+    )
 
     dataset = db.query(BenchmarkDataset).filter(BenchmarkDataset.id == run.dataset_id).first()
     if not dataset or not dataset.records_json:
@@ -584,12 +753,18 @@ def run_threshold_calibration(
 def export_benchmark_run_results(
     run_id: str,
     format: str = Query("json", pattern="^(json|csv)$"),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """Exports benchmark run metrics as JSON or CSV with formula-injection defenses."""
-    run = db.query(BenchmarkRun).filter(BenchmarkRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="Benchmark run not found.")
+    run = _get_authorized_run(
+        run_id=run_id,
+        user=current_user,
+        organization_id=x_organization_id,
+        permission=Permission.BENCHMARK_READ,
+        db=db,
+    )
 
     if format == "json":
         payload = {

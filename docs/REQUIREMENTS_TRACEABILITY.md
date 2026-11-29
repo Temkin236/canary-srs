@@ -57,3 +57,10 @@ Authoritative mapping of Functional Requirements (FR-1 through FR-46) to impleme
 | **FR-44** | Reproducible evaluation CLI script (`scripts/evaluate.py`) | `scripts/evaluate.py` | CLI Command | `backend/tests/integration/test_eval.py` | Passed |
 | **FR-45** | Real measured Accuracy page loading latest evaluation artifact | `frontend/src/pages/AccuracyPage.tsx` | `/accuracy` | `frontend/tests/AccuracyPage.test.tsx` | Passed |
 | **FR-46** | Full website navigation: Home, How it works, Prepare, Audit, Accuracy, Privacy, Terms, Contact | `frontend/src/pages/` | All Routes | `frontend/tests/Navigation.test.tsx` | Passed |
+| **FR-47** | Multi-tenant organization workspace creation & management | `backend/app/services/organization.py` | `/api/v1/organizations` | `backend/tests/integration/test_organizations_api.py` | Passed |
+| **FR-48** | Strict server-side tenant isolation with non-disclosing 404 responses | `backend/app/services/isolation.py` | Core API Middleware / Queries | `backend/tests/security/test_tenant_isolation.py` | Passed |
+| **FR-49** | Four-tier role-based access control (`owner`, `admin`, `reviewer`, `analyst`) | `backend/app/services/rbac.py` | Authorization Dependencies | `backend/tests/unit/test_rbac_policy.py` | Passed |
+| **FR-50** | Cryptographic invitation tokens with SHA-256 storage and email binding | `backend/app/services/organization.py` | `/api/v1/organizations/{id}/invitations` | `backend/tests/unit/test_invitation_security.py` | Passed |
+| **FR-51** | Ownership preservation invariants (last owner protection & atomic transfer) | `backend/app/services/organization.py` | `/api/v1/organizations/{id}/transfer-ownership` | `backend/tests/integration/test_organizations_api.py` | Passed |
+| **FR-52** | Immutable administrative organization audit trail | `backend/app/models/organization.py` | `/api/v1/organizations/{id}/audit-logs` | `backend/tests/integration/test_organizations_api.py` | Passed |
+| **FR-53** | Multi-tenant frontend experience (Switcher, Workspace, Member Admin, Acceptance) | `frontend/src/components/organization/` | `/organizations` | `frontend/tests/Organization.test.tsx` | Passed |

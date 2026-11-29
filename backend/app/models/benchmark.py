@@ -23,10 +23,17 @@ class BenchmarkSuite(Base):
     __tablename__ = "benchmark_suites"
 
     id = Column(String(36), primary_key=True, index=True)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     name = Column(String(128), nullable=False)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=get_utc_now, nullable=False)
 
+    organization = relationship("Organization", back_populates="benchmark_suites")
     datasets = relationship(
         "BenchmarkDataset",
         back_populates="suite",

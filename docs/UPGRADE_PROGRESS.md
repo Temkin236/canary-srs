@@ -13,7 +13,7 @@ This document tracks the incremental professionalization and upgrade of the Cana
 | **Milestone 2** | Advanced Evidence Investigation & Reviewer Workflow | `feat/evidence-investigation` | PR #12 | **Completed** | 60 Backend / 16 Frontend |
 | **Milestone 3** | Dataset Quality Analytics | `feat/dataset-quality-analytics` | PR #13 | **Completed** | 63 Backend / 20 Frontend |
 | **Milestone 4** | Benchmark Laboratory and Calibration | `feat/benchmark-laboratory` | Pending | **Completed** | 100 Backend / 26 Frontend |
-| **Milestone 5** | Organizations, Memberships and RBAC | `feat/organizations-rbac` | Pending | Planned | — |
+| **Milestone 5** | Organizations, Memberships and RBAC | `feat/organizations-rbac` | Pending | **Completed** | 119 Backend / 31 Frontend |
 | **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance` | Pending | Planned | — |
 | **Milestone 7** | Contamination Relationship Graph | `feat/contamination-graph` | Pending | Planned | — |
 | **Milestone 8** | Professional Report Generation (PDF/HTML/CSV/JSON) | `feat/professional-reports` | Pending | Planned | — |
@@ -161,6 +161,41 @@ This document tracks the incremental professionalization and upgrade of the Cana
   - Frontend: 26 passed (+6 new component tests in `Benchmark.test.tsx`).
   - Total automated tests: 126 passed (100% pass rate).
   - Ruff: 0 errors, 100% formatted (79 files checked).
+  - TypeScript: 0 errors (`tsc && vite build`).
+  - Vite production build: passed (`dist/assets/index-*.js`).
+
+---
+
+### Milestone 5: Organizations, Memberships & Role-Based Access Control (RBAC)
+- **Status**: Completed
+- **Branch**: `feat/organizations-rbac`
+- **Files Modified/Created**:
+  - `backend/app/models/user.py`: Added `User` account model with PBKDF2-HMAC-SHA256 password hashing.
+  - `backend/app/models/organization.py`: Created `Organization`, `OrganizationMembership`, `OrganizationInvitation`, and `OrganizationAuditLog`.
+  - `backend/alembic/versions/66c6c2828ddf_add_organizations_memberships_and_rbac.py`: Reversible batch-mode Alembic migration with foreign keys and unique constraints.
+  - `backend/app/core/auth.py`: Token generation, cryptographic invitation hashing, and password hashing.
+  - `backend/app/services/rbac.py`: Centralized permission registry, 4 primary roles (`owner`, `admin`, `reviewer`, `analyst`), and role hierarchy.
+  - `backend/app/services/isolation.py`: Server-side tenant isolation enforcement dependencies.
+  - `backend/app/services/organization.py`: Membership lifecycle, invitation workflows, last-owner invariants, atomic ownership transfer, and audit logging.
+  - `backend/app/api/v1/auth.py` & `backend/app/api/v1/organizations.py`: Comprehensive REST API for auth and organizations.
+  - `backend/app/api/v1/audits.py`, `dashboard.py`, `investigation.py`, `benchmarks.py`: Hardened with tenant isolation and non-disclosing 404 responses.
+  - `backend/tests/unit/test_auth.py`, `test_rbac_policy.py`, `test_invitation_security.py`: Comprehensive unit tests.
+  - `backend/tests/integration/test_organizations_api.py` & `backend/tests/security/test_tenant_isolation.py`: Integration and cross-tenant security tests.
+  - `frontend/src/types/organization.ts`: TypeScript definitions for multi-tenant entities.
+  - `frontend/src/services/organization.ts`: API client methods for organizations, members, invitations, and audit logs.
+  - `frontend/src/context/OrganizationContext.tsx`: React state management for active organization and role capabilities.
+  - `frontend/src/components/organization/OrganizationSwitcher.tsx`: Navbar switcher dropdown with role badges.
+  - `frontend/src/components/organization/AuthModal.tsx`: Modal for Sign In and Account Creation.
+  - `frontend/src/pages/OrganizationsPage.tsx`: Organization management workspace.
+  - `frontend/src/pages/OrganizationDetailPage.tsx`: 5-tab workspace (Overview, Members, Invitations, Audit Trail, Settings).
+  - `frontend/src/pages/AcceptInvitationPage.tsx`: Cryptographic invitation acceptance page.
+  - `frontend/tests/Organization.test.tsx`: Vitest component tests.
+  - `docs/ORGANIZATIONS_AND_RBAC.md`: Architectural specification and permission matrix.
+- **Verified Tests**:
+  - Backend: 119 passed (+19 new unit, integration, and tenant isolation tests).
+  - Frontend: 31 passed (+5 new component tests in `Organization.test.tsx`).
+  - Total automated tests: 150 passed (100% pass rate).
+  - Ruff: 0 errors, 100% formatted.
   - TypeScript: 0 errors (`tsc && vite build`).
   - Vite production build: passed (`dist/assets/index-*.js`).
 

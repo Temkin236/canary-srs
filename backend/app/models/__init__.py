@@ -15,6 +15,13 @@ from app.models.benchmark import (
     BenchmarkRun,
     BenchmarkSuite,
 )
+from app.models.organization import (
+    Organization,
+    OrganizationAuditLog,
+    OrganizationInvitation,
+    OrganizationMembership,
+)
+from app.models.user import User
 
 __all__ = [
     "Audit",
@@ -30,4 +37,9 @@ __all__ = [
     "BenchmarkSuite",
     "BenchmarkDataset",
     "BenchmarkRun",
+    "User",
+    "Organization",
+    "OrganizationMembership",
+    "OrganizationInvitation",
+    "OrganizationAuditLog",
 ]
