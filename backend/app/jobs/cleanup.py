@@ -27,7 +27,32 @@ def run_retention_cleanup() -> int:
             if success:
                 purged_count += 1
 
-        logger.info("Retention cleanup completed: purged %d expired audits", purged_count)
+        # Also purge expired DatasetProvenance records whose retention deadline has passed
+        from app.models.provenance import DatasetProvenance
+
+        expired_provenances = (
+            db.query(DatasetProvenance)
+            .filter(
+                DatasetProvenance.retention_expires_at.is_not(None),
+                DatasetProvenance.retention_expires_at <= now_utc,
+            )
+            .all()
+        )
+        for prov in expired_provenances:
+            logger.info(
+                "Purging expired dataset provenance %s (expired at %s)",
+                prov.id,
+                prov.retention_expires_at,
+            )
+            db.delete(prov)
+        if expired_provenances:
+            db.commit()
+
+        logger.info(
+            "Retention cleanup completed: purged %d expired audits, %d expired provenances",
+            purged_count,
+            len(expired_provenances),
+        )
         return purged_count
     finally:
         db.close()

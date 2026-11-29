@@ -3,10 +3,14 @@ import hashlib
 import io
 import json
 import logging
+import os
+import re
+import time
 import unicodedata
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.security import sanitize_csv_field
@@ -28,6 +32,7 @@ logger = logging.getLogger(__name__)
 GENESIS_PREVIOUS_HASH = "0" * 64
 CANONICAL_ALGORITHM = "canary-canonical-v1"
 ENGINE_VERSION = "0.2.0"
+HEX_64_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 def get_utc_now() -> datetime.datetime:
@@ -39,15 +44,24 @@ def compute_content_sha256(content_bytes: bytes) -> str:
     return hashlib.sha256(content_bytes).hexdigest()
 
 
+def normalize_key(k: Any) -> str:
+    """Normalizes record key names removing UTF-8 BOM, boundary whitespace, and applying NFC."""
+    s = unicodedata.normalize("NFC", str(k)).strip()
+    return s.lstrip("\ufeff").strip()
+
+
 def normalize_record_value(val: Any) -> Any:
     """Normalizes record values to ensure deterministic canonicalization."""
     if val is None:
         return None
-    if isinstance(val, (int, float, bool)):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
         return val
     s = str(val)
-    # Normalize to Unicode NFC and trim whitespace
-    return unicodedata.normalize("NFC", s).strip()
+    # Strip UTF-8 BOM if present, normalize to Unicode NFC and trim boundary whitespace
+    clean_s = s.lstrip("\ufeff")
+    return unicodedata.normalize("NFC", clean_s).strip()
 
 
 def compute_canonical_sha256(
@@ -56,9 +70,10 @@ def compute_canonical_sha256(
     """
     Computes a deterministic canonical SHA-256 hash and schema fingerprint.
     Distinguishes byte-level file hash from logical-content hash:
-    - Normalizes strings to NFC Unicode and trims boundary whitespace.
+    - Normalizes keys and string values to NFC Unicode and trims boundary whitespace.
+    - Strips UTF-8 BOM sequences from headers and content.
     - Standardizes key names and sorts keys lexicographically.
-    - Sorts records deterministically by (task_id, worker_id, answer).
+    - Sorts records deterministically by (task_id, worker_id, answer, tie_breaker).
     - Serializes with compact UTF-8 JSON (no whitespace after separators).
     Returns (canonical_content_sha256, schema_fingerprint).
     """
@@ -66,8 +81,8 @@ def compute_canonical_sha256(
         empty_json = b"[]"
         return hashlib.sha256(empty_json).hexdigest(), hashlib.sha256(b"empty").hexdigest()
 
-    # 1. Determine schema fingerprint from sorted all seen keys
-    all_keys = sorted({k for r in records for k in r.keys()})
+    # 1. Determine schema fingerprint from sorted all seen normalized keys
+    all_keys = sorted({normalize_key(k) for r in records for k in r.keys()})
     schema_fingerprint = hashlib.sha256(
         json.dumps(all_keys, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -75,16 +90,16 @@ def compute_canonical_sha256(
     # 2. Normalize records
     normalized_records = []
     for r in records:
-        norm_r = {k: normalize_record_value(v) for k, v in r.items()}
+        norm_r = {normalize_key(k): normalize_record_value(v) for k, v in r.items()}
         normalized_records.append(norm_r)
 
     # 3. Deterministic sort key
-    def sort_key(item: Dict[str, Any]) -> Tuple[str, str, str]:
-        return (
-            str(item.get("task_id", "")),
-            str(item.get("worker_id", "")),
-            str(item.get("answer", "")),
-        )
+    def sort_key(item: Dict[str, Any]) -> Tuple[str, str, str, str]:
+        t_id = "" if item.get("task_id") is None else str(item.get("task_id"))
+        w_id = "" if item.get("worker_id") is None else str(item.get("worker_id"))
+        ans = "" if item.get("answer") is None else str(item.get("answer"))
+        tie_breaker = json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return (t_id, w_id, ans, tie_breaker)
 
     sorted_records = sorted(normalized_records, key=sort_key)
 
@@ -113,7 +128,6 @@ def compute_event_hash(
     """
     Generates deterministic SHA-256 digest for an event in the tamper-evident chain.
     """
-    # Use ISO string format
     ts_str = (
         timestamp.replace(tzinfo=datetime.timezone.utc).isoformat()
         if timestamp.tzinfo is None
@@ -150,51 +164,81 @@ def record_provenance_event(
     dataset_version_id: Optional[str] = None,
     organization_id: Optional[str] = None,
     timestamp: Optional[datetime.datetime] = None,
+    max_retries: int = 3,
 ) -> ProvenanceEvent:
     """
     Appends an event to the hash-linked provenance chain in a transaction-safe manner.
+    Uses pessimistic row-locking on the parent DatasetProvenance record where supported,
+    along with savepoint isolation and optimistic retries on sequence collision.
+    Guarantees no duplicate sequence numbers, no broken links, and atomic rollback.
     """
     now_utc = timestamp or get_utc_now()
 
-    # Find the latest event in the sequence for this provenance
-    last_event = (
-        db.query(ProvenanceEvent)
-        .filter(ProvenanceEvent.provenance_id == provenance_id)
-        .order_by(ProvenanceEvent.event_sequence.desc())
-        .first()
-    )
+    # Attempt row-locking parent DatasetProvenance if supported by the DB dialect
+    try:
+        db.query(DatasetProvenance).filter(
+            DatasetProvenance.id == provenance_id
+        ).with_for_update().first()
+    except Exception:
+        # SQLite or non-supporting dialect passes through to savepoint retry loop
+        pass
 
-    next_sequence = (last_event.event_sequence + 1) if last_event else 1
-    previous_hash = last_event.event_hash if last_event else GENESIS_PREVIOUS_HASH
+    for attempt in range(max_retries):
+        sp = db.begin_nested()
+        try:
+            # Query the latest event in the sequence for this provenance
+            last_event = (
+                db.query(ProvenanceEvent)
+                .filter(ProvenanceEvent.provenance_id == provenance_id)
+                .order_by(ProvenanceEvent.event_sequence.desc())
+                .first()
+            )
 
-    event_hash = compute_event_hash(
-        sequence=next_sequence,
-        previous_hash=previous_hash,
-        provenance_id=provenance_id,
-        event_type=event_type,
-        timestamp=now_utc,
-        payload=payload,
-        actor_user_id=actor_user_id,
-        dataset_version_id=dataset_version_id,
-    )
+            next_sequence = (last_event.event_sequence + 1) if last_event else 1
+            previous_hash = last_event.event_hash if last_event else GENESIS_PREVIOUS_HASH
 
-    event = ProvenanceEvent(
-        id=str(uuid.uuid4()),
-        organization_id=organization_id,
-        provenance_id=provenance_id,
-        dataset_version_id=dataset_version_id,
-        actor_user_id=actor_user_id,
-        event_type=event_type,
-        event_timestamp=now_utc,
-        event_sequence=next_sequence,
-        previous_event_hash=previous_hash,
-        event_hash=event_hash,
-        payload_json=payload,
-        created_at=now_utc,
-    )
-    db.add(event)
-    db.flush()
-    return event
+            event_hash = compute_event_hash(
+                sequence=next_sequence,
+                previous_hash=previous_hash,
+                provenance_id=provenance_id,
+                event_type=event_type,
+                timestamp=now_utc,
+                payload=payload,
+                actor_user_id=actor_user_id,
+                dataset_version_id=dataset_version_id,
+            )
+
+            event = ProvenanceEvent(
+                id=str(uuid.uuid4()),
+                organization_id=organization_id,
+                provenance_id=provenance_id,
+                dataset_version_id=dataset_version_id,
+                actor_user_id=actor_user_id,
+                event_type=event_type,
+                event_timestamp=now_utc,
+                event_sequence=next_sequence,
+                previous_event_hash=previous_hash,
+                event_hash=event_hash,
+                payload_json=payload,
+                created_at=now_utc,
+            )
+            db.add(event)
+            db.flush()
+            sp.commit()
+            return event
+        except (IntegrityError, OperationalError) as exc:
+            sp.rollback()
+            if attempt == max_retries - 1:
+                logger.error(
+                    "Exhausted %d retries appending event to provenance %s: %s",
+                    max_retries,
+                    provenance_id,
+                    exc,
+                )
+                raise
+            time.sleep(0.02 * (2**attempt))
+
+    raise RuntimeError(f"Failed to record event for provenance {provenance_id}")
 
 
 def verify_event_chain(
@@ -204,6 +248,8 @@ def verify_event_chain(
     """
     Verifies the tamper-evident hash chain and content integrity of a dataset provenance.
     Detects reordered, modified, inserted, or deleted events.
+    Checks stored hash format, version hash consistency, and performs independent content
+    rehashing when original source bytes are available on disk.
     Returns structured verification results without mutating historical data.
     """
     provenance = db.query(DatasetProvenance).filter(DatasetProvenance.id == provenance_id).first()
@@ -221,6 +267,16 @@ def verify_event_chain(
             details={"error": "Record not found"},
         )
 
+    # Check stored hash format
+    stored_hash_format_valid = bool(
+        provenance.original_content_sha256
+        and HEX_64_PATTERN.match(provenance.original_content_sha256)
+    )
+    if provenance.canonical_content_sha256:
+        stored_hash_format_valid = stored_hash_format_valid and bool(
+            HEX_64_PATTERN.match(provenance.canonical_content_sha256)
+        )
+
     events = (
         db.query(ProvenanceEvent)
         .filter(ProvenanceEvent.provenance_id == provenance_id)
@@ -235,12 +291,17 @@ def verify_event_chain(
             status="legacy_unverified",
             total_events=0,
             verified_events=0,
-            dataset_hash_valid=True,
+            dataset_hash_valid=stored_hash_format_valid,
             version_hashes_valid=True,
             chain_valid=True,
             earliest_inconsistency=None,
             verified_at=get_utc_now(),
-            details={"message": "No append-only events recorded for legacy dataset"},
+            details={
+                "message": "No append-only events recorded for legacy dataset",
+                "content_rehash_status": "source_bytes_unavailable",
+                "stored_hash_format_valid": stored_hash_format_valid,
+                "rehashing_note": "Legacy record without recorded append-only event chain.",
+            },
         )
 
     verified_events = 0
@@ -289,7 +350,13 @@ def verify_event_chain(
         expected_prev_hash = ev.event_hash
         verified_events += 1
 
-    # 4. Check versions integrity
+    # 4. Check stored hash format first
+    if not stored_hash_format_valid and not earliest_inconsistency:
+        earliest_inconsistency = (
+            "Stored original_content_sha256 or canonical_content_sha256 has invalid hex format"
+        )
+
+    # 5. Check versions integrity
     versions = (
         db.query(DatasetVersion)
         .filter(DatasetVersion.provenance_id == provenance_id)
@@ -307,11 +374,68 @@ def verify_event_chain(
                     f"Version 1 content hash ({v1.content_sha256[:16]}...) does not match "
                     f"provenance original ({provenance.original_content_sha256[:16]}...)"
                 )
+        # Check that all version hashes are valid 64-char hex
+        for ver in versions:
+            if not HEX_64_PATTERN.match(ver.content_sha256):
+                version_hashes_valid = False
+                if not earliest_inconsistency:
+                    earliest_inconsistency = (
+                        f"Version {ver.version_number} has invalid content_sha256 format"
+                    )
+                break
+            if ver.canonical_content_sha256 and not HEX_64_PATTERN.match(
+                ver.canonical_content_sha256
+            ):
+                version_hashes_valid = False
+                if not earliest_inconsistency:
+                    earliest_inconsistency = (
+                        f"Version {ver.version_number} has invalid canonical_content_sha256 format"
+                    )
+                break
 
-    dataset_hash_valid = len(provenance.original_content_sha256) == 64
+    # 6. Independent content rehashing if raw bytes are available on disk
+    content_rehash_status = "source_bytes_unavailable"
+    rehashing_note = (
+        "Original source bytes are not retained on disk (purged or unavailable). "
+        "Verification validates stored hash format, version consistency, and tamper-evident "
+        "event chain, but cannot independently rehash missing source bytes."
+    )
+    dataset_hash_valid = stored_hash_format_valid
+
+    storage_path = None
+    if provenance.metadata_json and isinstance(provenance.metadata_json, dict):
+        storage_path = provenance.metadata_json.get("storage_path")
+
+    if storage_path and os.path.exists(storage_path):
+        try:
+            with open(storage_path, "rb") as f:
+                file_bytes = f.read()
+            recomputed_file_hash = compute_content_sha256(file_bytes)
+            if recomputed_file_hash == provenance.original_content_sha256:
+                content_rehash_status = "verified_match"
+                rehashing_note = (
+                    "Original file bytes on disk independently rehashed and verified "
+                    "matching original_content_sha256."
+                )
+                dataset_hash_valid = True
+            else:
+                content_rehash_status = "hash_mismatch"
+                rehashing_note = (
+                    "Original file bytes on disk do NOT match recorded original_content_sha256."
+                )
+                dataset_hash_valid = False
+                if not earliest_inconsistency:
+                    earliest_inconsistency = (
+                        "Disk source file hash does not match original_content_sha256 "
+                        "recorded at ingestion"
+                    )
+        except Exception as e:
+            logger.warning("Error reading dataset storage_path %s: %s", storage_path, e)
 
     # Determine status
-    if not chain_valid or not version_hashes_valid:
+    if provenance.status == "legacy_unverified":
+        status = "legacy_unverified"
+    elif not chain_valid or not version_hashes_valid or not dataset_hash_valid:
         status = "integrity_failed"
     elif verified_events == total_events and total_events > 0:
         status = "verified"
@@ -334,6 +458,9 @@ def verify_event_chain(
             "chain_status": "intact" if chain_valid else "corrupted",
             "algorithm": CANONICAL_ALGORITHM,
             "version_count": len(versions),
+            "stored_hash_format_valid": stored_hash_format_valid,
+            "content_rehash_status": content_rehash_status,
+            "rehashing_note": rehashing_note,
         },
     )
 

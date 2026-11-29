@@ -118,7 +118,6 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.BENCHMARK_READ,
         Permission.ANALYTICS_READ,
         Permission.PROVENANCE_READ,
-        Permission.PROVENANCE_VERIFY,
         Permission.PROVENANCE_EXPORT,
     },
 }

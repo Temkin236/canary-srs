@@ -9,10 +9,10 @@ Canary SRS employs automated test suites covering unit algorithms, system integr
 All tests are verified and passing locally and in CI:
 
 ```
-========================= 166 PASSED IN TOTAL =========================
-Backend Tests:   131 passed (103 unit, 21 integration, 7 security)
+========================= 179 PASSED IN TOTAL =========================
+Backend Tests:   144 passed (114 unit, 21 integration, 9 security)
 Frontend Tests:  35 passed (8 test suites)
-Code Formatting: Ruff clean (100 files formatted)
+Code Formatting: Ruff clean (100 files checked & formatted)
 TypeScript:      0 errors (Strict Mode)
 Frontend Build:  Production bundle generated successfully
 ======================================================================

@@ -84,6 +84,8 @@ def test_analyst_permissions_and_restrictions():
     assert has_permission(role, Permission.INVESTIGATION_READ) is True
     assert has_permission(role, Permission.BENCHMARK_READ) is True
     assert has_permission(role, Permission.ANALYTICS_READ) is True
+    assert has_permission(role, Permission.PROVENANCE_READ) is True
+    assert has_permission(role, Permission.PROVENANCE_EXPORT) is True
 
     # Denied
     assert has_permission(role, Permission.ORGANIZATION_UPDATE) is False
@@ -98,6 +100,7 @@ def test_analyst_permissions_and_restrictions():
     assert has_permission(role, Permission.INVESTIGATION_REVIEW) is False
     assert has_permission(role, Permission.BENCHMARK_CREATE) is False
     assert has_permission(role, Permission.BENCHMARK_DELETE) is False
+    assert has_permission(role, Permission.PROVENANCE_VERIFY) is False
 
 
 def test_role_hierarchy():

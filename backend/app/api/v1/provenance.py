@@ -385,7 +385,7 @@ def export_provenance_report_endpoint(
         provenance_id=provenance_id,
         user=current_user,
         organization_id=x_organization_id,
-        permission=Permission.PROVENANCE_READ,
+        permission=Permission.PROVENANCE_EXPORT,
         db=db,
     )
     events = (

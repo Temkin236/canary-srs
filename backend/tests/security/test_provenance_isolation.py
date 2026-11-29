@@ -107,3 +107,62 @@ def test_cross_tenant_provenance_isolation(client, db_session):
         headers={"X-Organization-Id": org_a.id},
     )
     assert resp_unauth.status_code == 401
+
+
+def test_provenance_rbac_analyst_permissions(client, db_session):
+    # Create Org and Analyst user
+    analyst_user = User(
+        id=str(uuid.uuid4()),
+        email="analyst@lab.com",
+        full_name="Analyst User",
+        hashed_password=hash_password("password123"),
+        is_active=True,
+    )
+    org = Organization(
+        id=str(uuid.uuid4()),
+        name="Security Lab",
+        slug="security-lab",
+        status="active",
+        settings={},
+    )
+    membership = OrganizationMembership(
+        id=str(uuid.uuid4()),
+        organization_id=org.id,
+        user_id=analyst_user.id,
+        role="analyst",  # Analyst has READ + EXPORT, but NOT VERIFY
+        status="active",
+    )
+    db_session.add_all([analyst_user, org, membership])
+
+    records = [{"task_id": "T1", "worker_id": "W1", "prompt": "P1", "answer": "Answer 1"}]
+    prov = create_initial_provenance_and_version(
+        db=db_session,
+        filename="analyst_test.csv",
+        content_bytes=b"dummy bytes",
+        parsed_records=records,
+        organization_id=org.id,
+    )
+    db_session.commit()
+
+    token = create_access_token(analyst_user.id, analyst_user.email)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Organization-Id": org.id,
+    }
+
+    # 1. Analyst CAN read provenance detail (PROVENANCE_READ)
+    resp_get = client.get(f"/api/v1/provenance/{prov.id}", headers=headers)
+    assert resp_get.status_code == 200
+
+    # 2. Analyst CAN export provenance CSV/JSON (PROVENANCE_EXPORT)
+    resp_export = client.get(f"/api/v1/provenance/{prov.id}/export?format=json", headers=headers)
+    assert resp_export.status_code == 200
+
+    # 3. Analyst CAN export provenance report (PROVENANCE_EXPORT)
+    resp_report = client.get(f"/api/v1/provenance/{prov.id}/report", headers=headers)
+    assert resp_report.status_code == 200
+
+    # 4. Analyst CANNOT trigger verification (PROVENANCE_VERIFY is denied -> 403 Forbidden)
+    resp_verify = client.post(f"/api/v1/provenance/{prov.id}/verify", headers=headers)
+    assert resp_verify.status_code == 403
+    assert "Insufficient permissions" in resp_verify.json()["detail"]

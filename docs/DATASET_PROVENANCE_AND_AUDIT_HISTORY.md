@@ -22,7 +22,7 @@ Milestone 6 introduces a production-grade, multi-tenant dataset provenance and d
 
 ## 2. Provenance Architecture & Data Model
 
-The provenance subsystem is implemented in `backend/app/models/provenance.py` and backed by Alembic migration `1baf08f8cf77_add_dataset_provenance_and_audit_history.py`.
+The provenance subsystem is implemented in `backend/app/models/provenance.py` and backed by Alembic migration `1baf08f8cf77_add_dataset_provenance_and_audit_history.py` (revision `1baf08f8cf77`, down_revision `66c6c2828ddf` from Milestone 5).
 
 ```mermaid
 erDiagram
@@ -155,16 +155,20 @@ $$\text{Event}_1 \longrightarrow \text{Event}_2 \longrightarrow \text{Event}_3 \
 - **Event Hash Formula**:
 $$\text{event\_hash} = \text{SHA256}\Big(\text{canonical\_json}\big(\text{seq}, \text{prev\_hash}, \text{prov\_id}, \text{type}, \text{timestamp}, \text{ver\_id}, \text{payload}, \text{actor}\big)\Big)$$
 
-### 4.2 Verification Algorithm
+### 4.2 Verification Algorithm & Guarantees
 
-When a reviewer or auditor invokes `POST /api/v1/provenance/{id}/verify`, Canary executes `verify_event_chain`:
-1. Fetches all events for the given provenance ordered by `event_sequence ASC`.
-2. Validates sequence continuity: sequence numbers must be contiguous $1, 2, \dots, N$.
-3. Validates genesis linking: event 1 must point to `"0" * 64`.
-4. Validates inter-event linking: event $k$ must have `previous_event_hash == event_{k-1}.event_hash`.
-5. Validates payload hash: recalculates `compute_event_hash` and checks exact match with stored `event_hash`.
-6. Validates version hashes: checks that all version records match their declared content hashes.
-7. Flags earliest inconsistency: if an event was deleted, modified, or reordered, reports the earliest sequence number where divergence occurred.
+When a reviewer or auditor invokes `POST /api/v1/provenance/{id}/verify`, Canary executes `verify_event_chain` which rigorously checks:
+1. **Event Sequence Continuity**: Validates sequence continuity: sequence numbers must be contiguous $1, 2, \dots, N$.
+2. **Genesis Linking**: Event 1 must point to `"0" * 64`.
+3. **Inter-Event Linking**: Event $k$ must have `previous_event_hash == event_{k-1}.event_hash`.
+4. **Payload Hash Recomputation**: Recalculates `compute_event_hash` and checks exact match with stored `event_hash`.
+5. **Stored Hash Format & Version Consistency**: Checks that stored content hashes are valid 64-character hex strings and that Version 1 matches `original_content_sha256`.
+6. **Independent Content Rehashing (When Source Bytes Are Available)**:
+   - If the original uploaded raw file exists on disk (`storage_path`), Canary independently recomputes `sha256(raw_bytes)` and compares it to `original_content_sha256`.
+   - If the raw bytes match, `content_rehash_status` is marked `"verified_match"`. If they differ, it is marked `"hash_mismatch"`.
+   - If the source bytes were purged (due to retention expiration or "Delete Now"), `content_rehash_status` is explicitly set to `"source_bytes_unavailable"`.
+   - **Critical Distinction**: A successful event-chain verification proves that the recorded event history is internally consistent and untampered; it does **not** falsely imply that missing original raw bytes were rehashed.
+7. **Earliest Inconsistency Reporting**: If an event was deleted, modified, or reordered, reports the earliest sequence number where divergence occurred.
 
 ### 4.3 Technical Limitation Notice
 
@@ -195,6 +199,7 @@ Canary enforces strict privacy and retention invariants across provenance record
 - **Default 7-Day Retention**: Datasets and audits expire 7 days after ingestion by default.
 - **Permanent "Delete Now"**: When an audit is deleted via `DELETE /api/v1/audits/{secret}`, a `dataset.deleted` event is logged to the provenance chain.
 - **Foreign Key Nullification (`ON DELETE SET NULL`)**: `dataset_provenances.audit_id` is set to `NULL`, retaining an immutable administrative tombstone without holding raw worker answers.
+- **Automated Retention Purge**: Background retention cleanup (`run_retention_cleanup`) periodically sweeps expired `DatasetProvenance` records whose `retention_expires_at` timestamp has passed, cascading deletion to all child versions, events, and snapshots.
 - **Zero Sensitive Data Leakage**: Full worker answer text, prompts, and authentication tokens are never recorded in `payload_json` or `metadata_json`. Only hashes, counts, and identifiers are stored.
 - **Formula-Injection Safe CSV Export**: All exported CSV files prepend single quotes to cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r`.
 
@@ -216,6 +221,8 @@ All provenance queries and mutations enforce server-side tenant isolation:
 | **Reviewer** | Yes | Yes | Yes |
 | **Analyst** | Yes | No | Yes |
 
+*Note: Analysts possess read and export permissions, but cannot invoke verification because verification updates database status flags (e.g. marking records `integrity_failed` upon detected tampering).*
+
 ---
 
 ## 8. REST API Reference
@@ -223,7 +230,6 @@ All provenance queries and mutations enforce server-side tenant isolation:
 | Method | Endpoint | Description | Required Permission |
 |---|---|---|---|
 | `GET` | `/api/v1/provenance` | List dataset provenances (search, filter, paginate) | `provenance:read` |
-| `POST` | `/api/v1/provenance` | Register new dataset provenance record | `provenance:read` |
 | `GET` | `/api/v1/provenance/{id}` | Retrieve provenance overview and metadata | `provenance:read` |
 | `GET` | `/api/v1/provenance/{id}/versions` | List immutable versions for a dataset | `provenance:read` |
 | `GET` | `/api/v1/provenance/{id}/versions/{v_id}` | Retrieve specific dataset version details | `provenance:read` |
@@ -234,6 +240,8 @@ All provenance queries and mutations enforce server-side tenant isolation:
 | `GET` | `/api/v1/provenance/{id}/processing-history` | Execution snapshots (engine, detectors, thresholds) | `provenance:read` |
 | `GET` | `/api/v1/provenance/{id}/export?format=json\|csv` | Formula-safe export of dataset provenance | `provenance:export` |
 | `GET` | `/api/v1/provenance/{id}/report` | Human-readable Markdown audit report | `provenance:export` |
+
+*Note on Registration*: Initial dataset provenance registration occurs deterministically during audit upload (`POST /api/v1/audits`). A standalone `POST /api/v1/provenance` registration endpoint is intentionally omitted to prevent creating orphaned provenance records detached from audit data and verification pipelines.
 
 ---
 

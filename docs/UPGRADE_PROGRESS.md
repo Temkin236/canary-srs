@@ -14,7 +14,7 @@ This document tracks the incremental professionalization and upgrade of the Cana
 | **Milestone 3** | Dataset Quality Analytics | `feat/dataset-quality-analytics` | PR #13 | **Completed** | 63 Backend / 20 Frontend |
 | **Milestone 4** | Benchmark Laboratory and Calibration | `feat/benchmark-laboratory` | Pending | **Completed** | 100 Backend / 26 Frontend |
 | **Milestone 5** | Organizations, Memberships and RBAC | `feat/organizations-rbac` | Pending | **Completed** | 119 Backend / 31 Frontend |
-| **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance-audit-history` | Pending | **Completed** | 131 Backend / 35 Frontend |
+| **Milestone 6** | Dataset Provenance and Audit History | `feat/dataset-provenance-audit-history` | PR #20 | **Completed** | 144 Backend / 35 Frontend |
 | **Milestone 7** | Contamination Relationship Graph | `feat/contamination-graph` | Pending | Planned | — |
 | **Milestone 8** | Professional Report Generation (PDF/HTML/CSV/JSON) | `feat/professional-reports` | Pending | Planned | — |
 | **Milestone 9** | Public API and Developer Experience (API Keys, SDK) | `feat/public-api-sdk` | Pending | Planned | — |
@@ -228,9 +228,9 @@ This document tracks the incremental professionalization and upgrade of the Cana
   - `backend/tests/security/test_provenance_isolation.py`: Cross-tenant security tests.
   - `frontend/tests/Provenance.test.tsx`: Component tests.
 - **Verified Tests**:
-  - Backend: 131 passed (+12 new unit, integration, and security tests).
+  - Backend: 144 passed (+25 new unit, integration, and security tests across hashing, concurrency, retention, and RBAC).
   - Frontend: 35 passed (+4 new component tests in `Provenance.test.tsx`).
-  - Total automated tests: 166 passed (100% pass rate).
+  - Total automated tests: 179 passed (100% pass rate).
   - Ruff: 0 errors, 100% formatted.
   - TypeScript: 0 errors (`tsc && vite build`).
   - Vite production build: passed (`dist/assets/index-*.js`).
