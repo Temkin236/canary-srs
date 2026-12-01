@@ -248,7 +248,7 @@ graph TD
 - **Spreadsheet Formula Injection Defense**: All exported CSV files prefix formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r`) with single quotes (`'`) to neutralize spreadsheet macro execution attacks.
 - **Explicit External AI Consent**: Zero network requests to third-party AI APIs without explicit boolean confirmation (`consent_external_ai=true`).
 
-*Detailed security specifications available in [PRIVACY.md](docs/PRIVACY.md) and [SECURITY.md](SECURITY.md).*
+*Detailed security specifications available in [PRIVACY.md](docs/PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 ---
 
