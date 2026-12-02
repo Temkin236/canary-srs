@@ -250,7 +250,7 @@ graph TD
 
 *Detailed security specifications available in [PRIVACY.md](docs/PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
----
+--
 
 ## 📊 Benchmark & Empirical Accuracy
 
