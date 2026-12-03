@@ -1,7 +1,7 @@
 <div align="center">
 
 # CANARY SRS
-## Contamination Audit for Human-Written Datasets
+## Contamination Audit for Human-Written Dataset
 
 [![CI Status](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml/badge.svg)](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml)
 [![Tests: 98 Passed](https://img.shields.io/badge/Tests-98%20Passed-10B981.svg)](docs/TESTING.md)
