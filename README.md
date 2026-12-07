@@ -1,4 +1,4 @@
-2<div align="center">
+<div align="center">
 
 # CANARY SRS
 ## Contamination Audit for Human-Written Dataset
