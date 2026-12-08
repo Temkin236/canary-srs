@@ -276,11 +276,11 @@ Outputs verified metrics to `data/accuracy/latest_evaluation.json`, which direct
 
 Designed, implemented, tested, and maintained as an end-to-end full-stack software system by **Temkin Abdulmelik**:
 
-- **Full-Stack Implementation**: Delivered across 13 structured pull requests, integrating an interactive React/TypeScript frontend with an asynchronous Python 3.12 / FastAPI backend.
+- **Full-Stack Implementation**: Integrates an interactive React 18 / TypeScript frontend with an asynchronous Python 3.12 / FastAPI backend, multi-tenant RBAC, a Benchmark Laboratory, and cryptographic dataset provenance.
 - **Deterministic Multi-Modal Detection**: Engineered 4 independent detection checks that execute entirely offline without black-box language model dependency.
 - **Interactive Reviewer Adjudication**: Built a comprehensive investigation workspace with side-by-side diffing, evidence offset highlighting, and human review workflows.
 - **Dataset Quality Engine**: Implemented dataset hygiene profiling providing completeness scoring, worker participation histograms, and formula-safe CSV/JSON exports.
-- **Rigorous Test Suite**: **83 automated tests passing** (63 backend pytest tests, 20 frontend vitest tests) enforcing all functional requirements and security invariants.
+- **Rigorous Test Suite**: **179 automated tests passing** (144 backend pytest tests across 111 unit, 24 integration, and 9 security tests; 35 frontend Vitest tests across 8 test files) enforcing functional requirements and security invariants.
 - **Dual-Engine Worker Architecture**: Implemented Redis + RQ background processing with a synchronous in-memory fallback for local developer setups.
 
 *For full engineering details, see [docs/PROJECT_ACHIEVEMENTS.md](docs/PROJECT_ACHIEVEMENTS.md).*
@@ -324,6 +324,11 @@ FastAPI auto-generates interactive Swagger and OpenAPI documentation available a
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `POST` | `/api/v1/auth/login` | Authenticate user and issue JWT bearer access token. |
+| `GET` | `/api/v1/organizations` | List organizations and manage memberships/invitations (RBAC). |
+| `POST` | `/api/v1/benchmarks` | Create benchmark suites, run evaluations, and calibrate thresholds. |
+| `GET` | `/api/v1/provenance` | List dataset provenance records, versions, and lineage chains. |
+| `POST` | `/api/v1/provenance/{provenance_id}/verify` | Verify tamper-evident SHA-256 provenance event hash chain. |
 | `POST` | `/api/v1/audits` | Upload and initiate a dataset audit (multipart CSV/JSONL). |
 | `GET` | `/api/v1/audits/{token}/status` | Check audit progress, stage, and summary metrics. |
 | `GET` | `/api/v1/audits/{audit_id}/investigate` | Fetch complete investigation payload for adjudication. |
@@ -343,12 +348,12 @@ FastAPI auto-generates interactive Swagger and OpenAPI documentation available a
 ### Run Automated Tests
 
 ```bash
-# Backend Test Suite (Pytest 9.2)
-uv run --project backend pytest backend/tests/ -v
+# Backend Test Suite (Pytest)
+cd backend && uv run pytest tests/ -v
 
 # Backend Linting & Formatting Check (Ruff)
-uv run --project backend ruff check backend/
-uv run --project backend ruff format --check backend/
+cd backend && uv run ruff check .
+cd backend && uv run ruff format --check .
 
 # Frontend Component Tests (Vitest)
 cd frontend && npm test -- --run
@@ -370,25 +375,28 @@ cd frontend && npm run build
 canary-srs/
 ├── backend/                  # FastAPI Application & Detection Core
 │   ├── app/
-│   │   ├── api/v1/           # REST Route Handlers (audits, investigation, dashboard, quality)
+│   │   ├── api/v1/           # REST Route Handlers (audits, auth, benchmarks, dashboard, investigation, organizations, provenance, quality)
 │   │   ├── checks/           # Deterministic Detection Checks (marker, similarity, duplicate, speed)
 │   │   ├── core/             # Configuration & Security (SHA-256 token hashing, formula sanitization)
 │   │   ├── db/               # SQLAlchemy Session & Base Declarations
-│   │   ├── models/           # Relational Models (Audit, Answer, Finding, Marker, Quality)
+│   │   ├── models/           # Relational Models (Audit, Benchmark, Organization, Provenance, User)
 │   │   ├── reporting/        # Multi-Format Report Exporters (HTML, CSV, JSON)
-│   │   └── services/         # Dataset Ingestion, Quality Profiling & Evaluation
+│   │   └── services/         # Dataset Ingestion, Benchmark, RBAC, Provenance & Quality Services
 │   └── tests/                # Unit, Integration, and Security Invariant Test Suites
 ├── frontend/                 # React 18 Single Page Application
 │   ├── src/
 │   │   ├── components/       # Reusable UI & Investigation Modals
-│   │   ├── pages/            # Full-Page Workspaces (Dashboard, Investigation, Audit, Prepare)
+│   │   ├── pages/            # Full-Page Workspaces (Dashboard, Investigation, Audit, Prepare, Benchmarks, Organizations, Provenance)
 │   │   └── services/         # API Client Utilities
 │   └── tests/                # Vitest Component & Navigation Test Suites
 ├── docs/                     # Authoritative Engineering Documentation
 │   ├── screenshots/          # Real Application Screenshots (1440x1000 px)
 │   ├── assets/               # Branding & Social Preview Graphics (1280x640 px)
 │   ├── ARCHITECTURE.md       # Technical Architecture & Pipeline Diagrams
+│   ├── BENCHMARK_LABORATORY.md # Benchmark Suite, ROC/PR & Calibration Docs
+│   ├── DATASET_PROVENANCE_AND_AUDIT_HISTORY.md # Cryptographic Lineage & Hash-Chain Docs
 │   ├── DETECTION_METHODOLOGY.md # Mathematical Formulations & Reviewer Matrix
+│   ├── ORGANIZATIONS_AND_RBAC.md # Multi-Tenant Isolation & Role-Based Access Control
 │   ├── PRIVACY.md            # Privacy Architecture & Ephemeral Retention
 │   ├── DEPLOYMENT.md         # Deployment Topology & Operational Checklist
 │   ├── TESTING.md            # Verified Test Suites & Execution Guide
@@ -424,7 +432,9 @@ canary-srs/
 - [x] Enterprise Reviewer Dashboard & Adjudication Workspace
 - [x] Dataset quality profiling & formula-safe exports
 - [x] Measured empirical benchmark evaluation with Wilson confidence intervals
-- [ ] Multi-tenant organization support and workspace team roles
+- [x] Benchmark Laboratory with synthetic generation & threshold calibration
+- [x] Multi-tenant organization support, RBAC, and secure invitations
+- [x] Cryptographic dataset provenance, versioning, and tamper-evident audit history
 - [ ] Webhook notifications for completed background audits
 - [ ] Integration plugins for MTurk, Prolific, and custom crowd annotation platforms
 
