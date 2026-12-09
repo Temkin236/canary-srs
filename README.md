@@ -65,8 +65,7 @@ never an automated authorship judge or worker punishment mechanism.
 - [License](#-license)
 - [Creator & Author](#-creator--author)
 
----
-
+--
 ## 💡 Product Overview
 
 Modern AI development depends critically on high-quality, human-written crowd annotations and vendor datasets. However, crowdsourced datasets are increasingly vulnerable to **covert LLM contamination**—workers copying prompts into chatbots and submitting generated answers.
