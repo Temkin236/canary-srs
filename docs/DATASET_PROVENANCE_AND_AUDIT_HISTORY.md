@@ -18,6 +18,10 @@ Milestone 6 introduces a production-grade, multi-tenant dataset provenance and d
 - **Who reviewed findings and when?** (Adjudications linked to dataset version and detection run)
 - **Has any historical record been altered?** (Append-only tamper-evident hash chain verification)
 
+### 1.1 Evidence Boundary
+
+Provenance records establish a verifiable chain of custody for dataset bytes and recorded workflow events. They do not establish the identity or intent of an uploader, the origin of the underlying work, or proof of AI authorship. Human reviewers must treat provenance results and detector findings as evidence with limitations, never as an automatic verdict or basis for punishment.
+
 ---
 
 ## 2. Provenance Architecture & Data Model
