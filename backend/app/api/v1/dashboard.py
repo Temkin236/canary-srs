@@ -2,84 +2,143 @@ import csv
 import datetime
 import io
 import math
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_optional_current_user
 from app.core.security import sanitize_csv_field
 from app.db.session import get_db
 from app.models.audit import Audit, Finding
+from app.models.user import User
 from app.schemas.dashboard import (
     DashboardAuditItem,
     DashboardAuditsResponse,
     DashboardStatsResponse,
 )
+from app.services.isolation import get_user_membership
+from app.services.rbac import Permission, has_permission
 
 router = APIRouter(prefix="/dashboard", tags=["Reviewer Dashboard"])
 
 
+def _check_dashboard_org_access(
+    target_org: Optional[str],
+    current_user: Optional[User],
+    db: Session,
+) -> None:
+    if target_org:
+        if not current_user:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required for organization dashboard",
+            )
+        membership = get_user_membership(target_org, current_user, db)
+        if not membership:
+            raise HTTPException(
+                status_code=404,
+                detail="Organization not found",
+            )
+        if not has_permission(membership.role, Permission.ANALYTICS_READ):
+            raise HTTPException(
+                status_code=403,
+                detail="Insufficient permissions to view organization dashboard",
+            )
+
+
 @router.get("/stats", response_model=DashboardStatsResponse)
-def get_dashboard_stats(db: Session = Depends(get_db)):
+def get_dashboard_stats(
+    organization_id: Optional[str] = Query(None),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
     """
     Returns aggregated reviewer analytics from persisted audit and finding records.
-    All data is derived from actual database records (Invariant 8).
+    Supports organization-scoped filtering with strict multi-tenant isolation.
     """
-    total_audits = db.query(func.count(Audit.id)).scalar() or 0
+    target_org = organization_id or x_organization_id
+    _check_dashboard_org_access(target_org, current_user, db)
+
+    audit_query = db.query(Audit)
+    if target_org:
+        audit_query = audit_query.filter(Audit.organization_id == target_org)
+
+    total_audits = audit_query.with_entities(func.count(Audit.id)).scalar() or 0
     completed_audits = (
-        db.query(func.count(Audit.id)).filter(Audit.status == "completed").scalar() or 0
+        audit_query.filter(Audit.status == "completed").with_entities(func.count(Audit.id)).scalar()
+        or 0
     )
     running_audits = (
-        db.query(func.count(Audit.id)).filter(Audit.status.in_(["queued", "running"])).scalar() or 0
+        audit_query.filter(Audit.status.in_(["queued", "running"]))
+        .with_entities(func.count(Audit.id))
+        .scalar()
+        or 0
     )
-    failed_audits = db.query(func.count(Audit.id)).filter(Audit.status == "failed").scalar() or 0
+    failed_audits = (
+        audit_query.filter(Audit.status == "failed").with_entities(func.count(Audit.id)).scalar()
+        or 0
+    )
 
-    total_answers = db.query(func.sum(Audit.answers_count)).scalar() or 0
+    total_answers = audit_query.with_entities(func.sum(Audit.answers_count)).scalar() or 0
+
+    finding_query = db.query(Finding)
+    if target_org:
+        finding_query = finding_query.join(Audit, Finding.audit_id == Audit.id).filter(
+            Audit.organization_id == target_org
+        )
 
     review_pending_statuses = ["pending_review", "under_review", "needs_investigation"]
     findings_requiring_review = (
-        db.query(func.count(Finding.id))
-        .filter(Finding.review_status.in_(review_pending_statuses))
+        finding_query.filter(Finding.review_status.in_(review_pending_statuses))
+        .with_entities(func.count(Finding.id))
         .scalar()
         or 0
     )
     reviewed_findings = (
-        db.query(func.count(Finding.id))
-        .filter(Finding.review_status.in_(["reviewed", "dismissed"]))
+        finding_query.filter(Finding.review_status.in_(["reviewed", "dismissed"]))
+        .with_entities(func.count(Finding.id))
         .scalar()
         or 0
     )
 
     high_confidence = (
-        db.query(func.count(Finding.id)).filter(Finding.evidence_confidence == "High").scalar() or 0
+        finding_query.filter(Finding.evidence_confidence == "High")
+        .with_entities(func.count(Finding.id))
+        .scalar()
+        or 0
     )
     medium_confidence = (
-        db.query(func.count(Finding.id)).filter(Finding.evidence_confidence == "Medium").scalar()
+        finding_query.filter(Finding.evidence_confidence == "Medium")
+        .with_entities(func.count(Finding.id))
+        .scalar()
         or 0
     )
     low_confidence = (
-        db.query(func.count(Finding.id)).filter(Finding.evidence_confidence == "Low").scalar() or 0
+        finding_query.filter(Finding.evidence_confidence == "Low")
+        .with_entities(func.count(Finding.id))
+        .scalar()
+        or 0
     )
 
-    # Findings by category
-    cat_counts = (
-        db.query(Finding.check_identifier, func.count(Finding.id))
+    # Findings by category breakdown
+    category_counts = (
+        finding_query.with_entities(Finding.check_identifier, func.count(Finding.id))
         .group_by(Finding.check_identifier)
         .all()
     )
-    findings_by_category = {cat: count for cat, count in cat_counts}
-    for default_cat in ["marker", "similarity", "duplicates", "speed"]:
-        findings_by_category.setdefault(default_cat, 0)
+    findings_by_category = {cat: count for cat, count in category_counts}
 
-    # Audits by status
-    status_counts = db.query(Audit.status, func.count(Audit.id)).group_by(Audit.status).all()
-    audits_by_status = {status: count for status, count in status_counts}
-    for default_status in ["completed", "running", "queued", "failed"]:
-        audits_by_status.setdefault(default_status, 0)
+    # Audits by status breakdown
+    status_counts = (
+        audit_query.with_entities(Audit.status, func.count(Audit.id)).group_by(Audit.status).all()
+    )
+    audits_by_status = {st: count for st, count in status_counts}
 
     # Dataset size distribution
-    audits_all = db.query(Audit.answers_count).all()
+    audits_all = audit_query.with_entities(Audit.answers_count).all()
     dataset_size_dist = {"<100": 0, "100-500": 0, "500-2k": 0, "2k-10k": 0}
     for (ans_count,) in audits_all:
         if ans_count < 100:
@@ -100,7 +159,7 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
 
     # Aggregate audits over time
     audits_dates = (
-        db.query(
+        audit_query.with_entities(
             func.substr(func.datetime(Audit.created_at), 1, 10).label("day"),
             func.count(Audit.id),
         )
@@ -112,7 +171,7 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
             activity_map[day_str]["audits"] = count
 
     findings_dates = (
-        db.query(
+        finding_query.with_entities(
             func.substr(func.datetime(Finding.created_at), 1, 10).label("day"),
             func.count(Finding.id),
         )
@@ -156,12 +215,20 @@ def get_dashboard_audits(
     page_size: int = Query(10, ge=1, le=100, description="Items per page"),
     sort_by: str = Query("created_at", description="Sort column (created_at, answers_count)"),
     sort_order: str = Query("desc", description="Sort order (asc, desc)"),
+    organization_id: Optional[str] = Query(None),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Returns paginated, searchable, filterable list of audits for the reviewer dashboard.
     """
+    target_org = organization_id or x_organization_id
+    _check_dashboard_org_access(target_org, current_user, db)
+
     query = db.query(Audit)
+    if target_org:
+        query = query.filter(Audit.organization_id == target_org)
 
     if search:
         search_term = f"%{search.strip()}%"
@@ -182,30 +249,41 @@ def get_dashboard_audits(
     if end_date:
         try:
             end_dt = datetime.datetime.fromisoformat(end_date)
-            query = query.filter(Audit.created_at <= end_dt)
+            # Add one day to include the entire end date day
+            end_dt = end_dt + datetime.timedelta(days=1)
+            query = query.filter(Audit.created_at < end_dt)
         except ValueError:
             pass
 
-    total = query.count()
+    total_count = query.count()
+    total_pages = math.ceil(total_count / page_size) if total_count > 0 else 1
 
     # Sorting
-    sort_attr = getattr(Audit, sort_by, Audit.created_at)
-    if sort_order.lower() == "asc":
-        query = query.order_by(sort_attr.asc())
+    if sort_by == "answers_count":
+        sort_col = Audit.answers_count
+    elif sort_by == "status":
+        sort_col = Audit.status
+    elif sort_by == "dataset_name":
+        sort_col = Audit.dataset_name
     else:
-        query = query.order_by(sort_attr.desc())
+        sort_col = Audit.created_at
+
+    if sort_order.lower() == "asc":
+        query = query.order_by(sort_col.asc())
+    else:
+        query = query.order_by(sort_col.desc())
 
     offset = (page - 1) * page_size
     audits = query.offset(offset).limit(page_size).all()
 
-    items: List[DashboardAuditItem] = []
+    items = []
     for aud in audits:
         findings_count = (
             db.query(func.count(Finding.id)).filter(Finding.audit_id == aud.id).scalar() or 0
         )
         duration = None
         if aud.completed_at and aud.created_at:
-            duration = round((aud.completed_at - aud.created_at).total_seconds(), 2)
+            duration = round((aud.completed_at - aud.created_at).total_seconds(), 1)
 
         items.append(
             DashboardAuditItem(
@@ -224,11 +302,9 @@ def get_dashboard_audits(
             )
         )
 
-    total_pages = math.ceil(total / page_size) if total > 0 else 1
-
     return DashboardAuditsResponse(
         items=items,
-        total=total,
+        total=total_count,
         page=page,
         page_size=page_size,
         total_pages=total_pages,
@@ -236,15 +312,25 @@ def get_dashboard_audits(
 
 
 @router.get("/export")
-def export_dashboard_summary_csv(
+@router.get("/export.csv")
+def export_dashboard_csv(
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    organization_id: Optional[str] = Query(None),
+    x_organization_id: Optional[str] = Header(None, alias="X-Organization-Id"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Exports dashboard audits list as a formula-injection-protected CSV report (FR-39).
     """
+    target_org = organization_id or x_organization_id
+    _check_dashboard_org_access(target_org, current_user, db)
+
     query = db.query(Audit)
+    if target_org:
+        query = query.filter(Audit.organization_id == target_org)
+
     if search:
         query = query.filter(Audit.dataset_name.ilike(f"%{search.strip()}%"))
     if status and status.lower() != "all":

@@ -91,3 +91,53 @@ def test_retention_cleanup_purges_only_expired():
     assert db.query(Audit).filter(Audit.id == past_id).count() == 0
     assert db.query(Audit).filter(Audit.id == future_id).count() == 1
     db.close()
+
+
+def test_retention_cleanup_purges_expired_dataset_provenance():
+    from app.models.provenance import DatasetProvenance, ProvenanceEvent
+    from app.services.provenance import record_provenance_event
+
+    db = SessionLocal()
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+
+    # 1. Expired provenance record
+    exp_prov = DatasetProvenance(
+        dataset_name="expired_dataset.csv",
+        original_filename="expired_dataset.csv",
+        source_type="csv_upload",
+        original_content_sha256="e" * 64,
+        retention_expires_at=now_utc - datetime.timedelta(days=1),
+    )
+    # 2. Active provenance record
+    act_prov = DatasetProvenance(
+        dataset_name="active_dataset.csv",
+        original_filename="active_dataset.csv",
+        source_type="csv_upload",
+        original_content_sha256="a" * 64,
+        retention_expires_at=now_utc + datetime.timedelta(days=6),
+    )
+    db.add(exp_prov)
+    db.add(act_prov)
+    db.flush()
+
+    # Add event to expired provenance
+    record_provenance_event(
+        db=db,
+        provenance_id=exp_prov.id,
+        event_type="dataset.uploaded",
+        payload={"filename": "expired_dataset.csv"},
+    )
+    db.commit()
+
+    exp_id = exp_prov.id
+    act_id = act_prov.id
+    db.close()
+
+    # Run cleanup
+    run_retention_cleanup()
+
+    db2 = SessionLocal()
+    assert db2.query(DatasetProvenance).filter(DatasetProvenance.id == exp_id).count() == 0
+    assert db2.query(ProvenanceEvent).filter(ProvenanceEvent.provenance_id == exp_id).count() == 0
+    assert db2.query(DatasetProvenance).filter(DatasetProvenance.id == act_id).count() == 1
+    db2.close()
