@@ -266,7 +266,7 @@ Canary SRS measures and publishes **real empirical accuracy** with exact **Wilso
 ```bash
 uv run python scripts/evaluate.py
 ```
-Outputs verified metrics to `data/accuracy/latest_evaluation.json`, which directly renders on the `/accuracy` page.
+Outputs verified metrics to `data/accuracy/latest_evaluation.json`, which directly renders on the `/accuracy` and `/benchmarks` pages.
 
 ---
 
