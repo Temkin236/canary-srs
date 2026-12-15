@@ -312,6 +312,9 @@ make dev
 - **Backend API**: `http://localhost:8000/api/v1`
 - **Interactive OpenAPI Documentation**: `http://localhost:8000/docs`
 
+### Production Deployment
+Canary SRS includes turnkey configuration for **Render** ([render.yaml](render.yaml): FastAPI web service, RQ background worker, PostgreSQL, Redis, and retention cleanup cron) and **Vercel** ([frontend/vercel.json](frontend/vercel.json)). See [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) for step-by-step instructions.
+
 ---
 
 ## 📡 API Documentation
