@@ -3,7 +3,6 @@
 # CANARY SRS
 ## Contamination Audit for Human-Written Dataset
 
-[![CI Status](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml/badge.svg)](https://github.com/Temkin236/canary-srs/actions/workflows/ci.yml)
 [![Tests: 179 Passed](https://img.shields.io/badge/Tests-179%20Passed-10B981.svg)](docs/TESTING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3B82F6.svg)](https://www.python.org/)
@@ -267,7 +266,7 @@ Canary SRS measures and publishes **real empirical accuracy** with exact **Wilso
 ```bash
 uv run python scripts/evaluate.py
 ```
-Outputs verified metrics to `data/accuracy/latest_evaluation.json`, which directly renders on the `/accuracy` page.
+Outputs verified metrics to `data/accuracy/latest_evaluation.json`, which directly renders on the `/accuracy` and `/benchmarks` pages.
 
 ---
 
@@ -312,6 +311,9 @@ make dev
 - **Frontend Application**: `http://localhost:5173`
 - **Backend API**: `http://localhost:8000/api/v1`
 - **Interactive OpenAPI Documentation**: `http://localhost:8000/docs`
+
+### Production Deployment
+Canary SRS includes turnkey configuration for **Render** ([render.yaml](render.yaml): FastAPI web service, RQ background worker, PostgreSQL, Redis, and retention cleanup cron) and **Vercel** ([frontend/vercel.json](frontend/vercel.json)). See [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) for step-by-step instructions.
 
 ---
 
