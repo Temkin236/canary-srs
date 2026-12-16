@@ -105,7 +105,7 @@ services:
     plan: starter
     region: oregon
     buildCommand: pip install uv && uv sync --frozen
-    startCommand: uv run python scripts/cleanup.py
+    startCommand: uv run python ../scripts/cleanup.py
     envVars:
       - key: ENVIRONMENT
         value: production
