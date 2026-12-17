@@ -477,7 +477,7 @@ Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
   </tr>
 </table>
 
----
+--
 
 <div align="center">
   <small>© 2026 Temkin Abdulmelik • Canary SRS • Evidence, Not Verdict.</small>
