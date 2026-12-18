@@ -24,7 +24,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: python -m app.jobs.worker
+    command: python -m app.worker
     environment:
       - ENVIRONMENT=production
       - DATABASE_URL=postgresql://canary:canary_secret@db:5432/canary_prod
